@@ -1,0 +1,24 @@
+{
+  "name": "levelup",
+  "private": true,
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
+  "scripts": {
+    "dev": "npm run dev --workspaces --if-present",
+    "dev:api": "npm run dev -w @levelup/api",
+    "dev:web": "npm run dev -w @levelup/web",
+    "build": "npm run build -w @levelup/shared && npm run build -w @levelup/api && npm run build -w @levelup/web",
+    "db:generate": "npm run prisma:generate -w @levelup/api",
+    "db:migrate": "npm run prisma:migrate -w @levelup/api",
+    "db:seed": "npm run prisma:seed -w @levelup/api",
+    "lint": "npm run lint --workspaces --if-present"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "overrides": {
+    "vite": "8.2.0"
+  }
+}

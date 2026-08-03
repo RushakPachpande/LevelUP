@@ -4,22 +4,22 @@ overview: Greenfield multi-tenant assessment SaaS with a React client and a dedi
 todos:
   - id: scaffold
     content: "Scaffold monorepo: NestJS API, React/Vite web, shared package, Prisma, Docker Compose"
-    status: pending
+    status: completed
   - id: tenancy-auth
     content: Implement schools, admin email/password auth, student Registration ID auth, JWT + TenantGuard
-    status: pending
+    status: completed
   - id: students-questions
     content: Student management + question bank (all MVP types, images, CSV/Excel import)
-    status: pending
+    status: completed
   - id: assessment-engine
     content: Assessment config + server-authoritative attempt engine (timer, shuffle, autosave, resume)
-    status: pending
+    status: completed
   - id: admin-reports
     content: Admin dashboard, reports, CSV/Excel export, active session monitoring
-    status: pending
+    status: completed
   - id: hardening
     content: Audit logs, rate limiting, seeds, E2E happy path, deploy compose on VPS shape
-    status: pending
+    status: completed
 isProject: false
 ---
 

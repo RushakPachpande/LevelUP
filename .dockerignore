@@ -1,0 +1,16 @@
+node_modules
+**/node_modules
+**/dist
+**/.tsbuildinfo
+**/*.tsbuildinfo
+.git
+.cursor
+docs
+uploads
+**/.env
+**/.env.*
+!**/.env.example
+coverage
+**/*.log
+apps/web/dist
+apps/api/dist

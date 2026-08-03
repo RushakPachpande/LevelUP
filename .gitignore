@@ -26,3 +26,10 @@ build
 .env
 .env.*
 !.env.example
+
+# Uploads
+uploads
+apps/api/uploads
+
+# Prisma
+apps/api/prisma/*.db
