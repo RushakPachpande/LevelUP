@@ -7,6 +7,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { ThemeToggle } from '@/components/theme-toggle';
 
 export function AdminLoginPage() {
   const { user, loginAdmin } = useAuth();
@@ -47,22 +48,32 @@ export function AdminLoginPage() {
   }
 
   return (
-    <div className="mx-auto flex min-h-svh max-w-md flex-col justify-center px-4 py-10">
-      <div className="mb-6 text-center">
-        <p className="text-xs font-semibold uppercase tracking-[0.2em] text-primary">LevelUp</p>
-        <h1 className="mt-2 font-display text-3xl font-semibold">Admin sign in</h1>
-        <p className="mt-1 text-sm text-muted-foreground">Manage students, questions, and assessments.</p>
+    <div className="relative mx-auto flex min-h-svh max-w-md flex-col justify-center px-4 py-10">
+      <div className="absolute right-4 top-4">
+        <ThemeToggle />
       </div>
-      <Card>
+      <div className="mb-8 text-center">
+        <p className="text-xs font-semibold uppercase tracking-[0.25em] text-primary">LevelUp</p>
+        <h1 className="mt-3 font-display text-4xl font-semibold tracking-tight text-foreground">Admin</h1>
+        <p className="mt-2 text-sm text-muted-foreground">Manage students, questions, and assessments.</p>
+      </div>
+      <Card className="border-border/80 shadow-md">
         <CardHeader>
-          <CardTitle>Welcome back</CardTitle>
-          <CardDescription>Use your admin email and password.</CardDescription>
+          <CardTitle>Sign in</CardTitle>
+          <CardDescription>Use your school admin email and password.</CardDescription>
         </CardHeader>
         <CardContent>
           <form className="space-y-4" onSubmit={submit}>
             <div className="space-y-2">
               <Label htmlFor="email">Email</Label>
-              <Input id="email" type="email" value={email} onChange={(e) => setEmail(e.target.value)} required />
+              <Input
+                id="email"
+                type="email"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                autoComplete="username"
+                required
+              />
             </div>
             <div className="space-y-2">
               <Label htmlFor="password">Password</Label>
@@ -71,22 +82,33 @@ export function AdminLoginPage() {
                 type="password"
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
+                autoComplete="current-password"
                 required
               />
             </div>
             {needTotp ? (
               <div className="space-y-2">
                 <Label htmlFor="totp">Authenticator code</Label>
-                <Input id="totp" value={totpCode} onChange={(e) => setTotpCode(e.target.value)} placeholder="123456" />
+                <Input
+                  id="totp"
+                  value={totpCode}
+                  onChange={(e) => setTotpCode(e.target.value)}
+                  placeholder="123456"
+                  autoComplete="one-time-code"
+                />
               </div>
             ) : null}
-            {error ? <p className="text-sm text-destructive">{error}</p> : null}
+            {error ? (
+              <p className="rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-sm text-destructive">
+                {error}
+              </p>
+            ) : null}
             <Button className="w-full" disabled={loading} type="submit">
               {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
               {pendingForce ? 'Continue & kick other session' : loading ? 'Signing in…' : 'Sign in'}
             </Button>
           </form>
-          <p className="mt-4 text-center text-sm text-muted-foreground">
+          <p className="mt-5 text-center text-sm text-muted-foreground">
             Student?{' '}
             <Link className="font-medium text-primary underline-offset-4 hover:underline" to="/login">
               Registration ID login

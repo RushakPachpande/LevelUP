@@ -27,8 +27,13 @@ type AuthState = {
   token: string | null;
   user: AuthUser | null;
   loginStudent: (registrationId: string, force?: boolean) => Promise<{ requiresForce?: boolean }>;
-  loginAdmin: (email: string, password: string, totpCode?: string, force?: boolean) => Promise<{ requiresForce?: boolean; totpRequired?: boolean }>;
-  logout: () => void;
+  loginAdmin: (
+    email: string,
+    password: string,
+    totpCode?: string,
+    force?: boolean,
+  ) => Promise<{ requiresForce?: boolean; totpRequired?: boolean }>;
+  logout: () => Promise<void>;
   setSession: (token: string, user: AuthUser) => void;
 };
 
@@ -49,6 +54,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [token, setToken] = useState<string | null>(initial?.token ?? null);
   const [user, setUser] = useState<AuthUser | null>(initial?.user ?? null);
   const kickedRef = useRef(false);
+  const tokenRef = useRef(token);
+  tokenRef.current = token;
 
   const setSession = useCallback((nextToken: string, nextUser: AuthUser) => {
     kickedRef.current = false;
@@ -57,17 +64,29 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     localStorage.setItem(STORAGE_KEY, JSON.stringify({ token: nextToken, user: nextUser }));
   }, []);
 
-  const logout = useCallback(() => {
+  const clearLocal = useCallback(() => {
     setToken(null);
     setUser(null);
     localStorage.removeItem(STORAGE_KEY);
   }, []);
 
+  const logout = useCallback(async () => {
+    const current = tokenRef.current;
+    if (current) {
+      try {
+        await api('/api/auth/logout', { method: 'POST', token: current });
+      } catch {
+        // best-effort — still clear local session
+      }
+    }
+    clearLocal();
+  }, [clearLocal]);
+
   useEffect(() => {
     setAuthFailureHandler((err) => {
       if (kickedRef.current) return;
       kickedRef.current = true;
-      logout();
+      clearLocal();
       toast.error(
         err.code === 'SESSION_KICKED'
           ? 'Signed out — this account was used on another device.'
@@ -75,7 +94,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       );
     });
     return () => setAuthFailureHandler(null);
-  }, [logout]);
+  }, [clearLocal]);
 
   const loginStudent = useCallback(
     async (registrationId: string, force = false) => {

@@ -88,12 +88,16 @@ export function AssessmentsPage() {
   const grades = useQuery({
     queryKey: ['grades'],
     enabled: !!token,
-    queryFn: () => api<{ grades: { id: string; label: string }[] }>('/api/settings/grades', { token }),
+    queryFn: () =>
+      api<{ grades: { id: string; label: string; isActive: boolean }[] }>('/api/settings/grades', { token }),
   });
   const subjects = useQuery({
     queryKey: ['subjects'],
     enabled: !!token,
-    queryFn: () => api<{ subjects: { id: string; name: string }[] }>('/api/settings/subjects', { token }),
+    queryFn: () =>
+      api<{ subjects: { id: string; name: string; isActive: boolean }[] }>('/api/settings/subjects', {
+        token,
+      }),
   });
   const assessments = useQuery({
     queryKey: ['assessments'],
@@ -101,17 +105,26 @@ export function AssessmentsPage() {
     queryFn: () => api<{ assessments: Assessment[] }>('/api/assessments', { token }),
   });
 
+  const activeGrades = useMemo(
+    () => (grades.data?.grades ?? []).filter((g) => g.isActive !== false),
+    [grades.data?.grades],
+  );
+  const activeSubjects = useMemo(
+    () => (subjects.data?.subjects ?? []).filter((s) => s.isActive !== false),
+    [subjects.data?.subjects],
+  );
+
   useEffect(() => {
-    if (!form.subjectIds.length && subjects.data?.subjects?.length) {
-      setForm((f) => ({ ...f, subjectIds: subjects.data!.subjects.map((s) => s.id) }));
+    if (!form.subjectIds.length && activeSubjects.length) {
+      setForm((f) => ({ ...f, subjectIds: activeSubjects.map((s) => s.id) }));
     }
-  }, [subjects.data, form.subjectIds.length]);
+  }, [activeSubjects, form.subjectIds.length]);
 
   function openCreate() {
     setEditingId(null);
     setForm({
       ...emptyForm,
-      subjectIds: subjects.data?.subjects.map((s) => s.id) ?? [],
+      subjectIds: activeSubjects.map((s) => s.id),
     });
     setOpen(true);
   }
@@ -181,7 +194,7 @@ export function AssessmentsPage() {
     mutationFn: ({ id, action }: { id: string; action: 'publish' | 'close' }) =>
       api(`/api/assessments/${id}/${action}`, { method: 'POST', token }),
     onSuccess: (_, vars) => {
-      toast.success(vars.action === 'publish' ? 'Assessment published' : 'Assessment closed');
+      toast.success(vars.action === 'publish' ? 'Assessment published / reopened' : 'Assessment closed');
       qc.invalidateQueries({ queryKey: ['assessments'] });
     },
     onError: (e: Error) => toast.error(e.message || 'Action failed'),
@@ -232,10 +245,10 @@ export function AssessmentsPage() {
               <Pencil className="h-3.5 w-3.5" />
               Edit
             </Button>
-            {a.status === 'draft' ? (
+            {a.status === 'draft' || a.status === 'closed' ? (
               <Button size="sm" onClick={() => statusMut.mutate({ id: a.id, action: 'publish' })}>
                 <Power className="h-3.5 w-3.5" />
-                Publish
+                {a.status === 'closed' ? 'Republish' : 'Publish'}
               </Button>
             ) : null}
             {a.status === 'published' ? (
@@ -310,7 +323,7 @@ export function AssessmentsPage() {
                 onChange={(e) => setForm({ ...form, gradeId: e.target.value })}
               >
                 <option value="">Select grade</option>
-                {(grades.data?.grades ?? []).map((g) => (
+                {activeGrades.map((g) => (
                   <option key={g.id} value={g.id}>
                     {g.label}
                   </option>
@@ -384,7 +397,7 @@ export function AssessmentsPage() {
             <div className="space-y-2">
               <Label>Subject order</Label>
               <div className="space-y-2">
-                {(subjects.data?.subjects ?? []).map((s) => (
+                {activeSubjects.map((s) => (
                   <label key={s.id} className="flex items-center gap-2 rounded-lg border border-border px-3 py-2 text-sm">
                     <input type="checkbox" checked={form.subjectIds.includes(s.id)} onChange={() => toggleSubject(s.id)} />
                     {s.name}

@@ -1,6 +1,7 @@
 import { Link, Navigate } from 'react-router-dom';
 import { useAuth } from '@/lib/auth';
-import { Card } from '@/components/ui/card';
+import { Card, CardContent } from '@/components/ui/card';
+import { Button } from '@/components/ui/button';
 
 export function SubjectCompletePage() {
   const { user } = useAuth();
@@ -8,14 +9,13 @@ export function SubjectCompletePage() {
   return (
     <div className="mx-auto flex min-h-svh max-w-lg flex-col justify-center px-4">
       <Card className="text-center">
-        <h1 className="font-display text-3xl font-semibold">Subject completed</h1>
-        <p className="mt-2 text-muted">Your answers were saved. Continue to the next subject when ready.</p>
-        <Link
-          to="/student"
-          className="mt-6 inline-flex rounded-lg bg-brand-600 px-4 py-2 text-sm font-medium text-white hover:bg-brand-700"
-        >
-          Back to dashboard
-        </Link>
+        <CardContent className="space-y-4 pt-8 pb-8">
+          <h1 className="font-display text-3xl font-semibold text-foreground">Subject completed</h1>
+          <p className="text-muted-foreground">Your answers were saved. Continue to the next subject when ready.</p>
+          <Button asChild>
+            <Link to="/student">Back to dashboard</Link>
+          </Button>
+        </CardContent>
       </Card>
     </div>
   );
@@ -27,14 +27,13 @@ export function AssessmentCompletePage() {
   return (
     <div className="mx-auto flex min-h-svh max-w-lg flex-col justify-center px-4">
       <Card className="text-center">
-        <h1 className="font-display text-3xl font-semibold">Thank you</h1>
-        <p className="mt-2 text-muted">You have completed the assessment.</p>
-        <Link
-          to="/student"
-          className="mt-6 inline-flex rounded-lg bg-brand-600 px-4 py-2 text-sm font-medium text-white hover:bg-brand-700"
-        >
-          Back to dashboard
-        </Link>
+        <CardContent className="space-y-4 pt-8 pb-8">
+          <h1 className="font-display text-3xl font-semibold text-foreground">Thank you</h1>
+          <p className="text-muted-foreground">You have completed the assessment.</p>
+          <Button asChild>
+            <Link to="/student">Back to dashboard</Link>
+          </Button>
+        </CardContent>
       </Card>
     </div>
   );

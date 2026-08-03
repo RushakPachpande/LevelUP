@@ -6,6 +6,7 @@ import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { NotificationBell } from '@/components/notification-bell';
+import { ThemeToggle } from '@/components/theme-toggle';
 
 type Dashboard = {
   student: { id: string; name: string; registrationId: string; status: string };
@@ -53,28 +54,29 @@ export function StudentDashboardPage() {
     <div className="mx-auto max-w-4xl px-4 py-8">
       <header className="mb-8 flex flex-wrap items-center justify-between gap-3">
         <div>
-          <p className="text-sm uppercase tracking-[0.18em] text-brand-600">LevelUp</p>
-          <h1 className="font-display text-3xl font-semibold">Hi, {user.name}</h1>
-          <p className="text-muted">
+          <p className="text-sm uppercase tracking-[0.18em] text-primary">LevelUp</p>
+          <h1 className="font-display text-3xl font-semibold text-foreground">Hi, {user.name}</h1>
+          <p className="text-muted-foreground">
             {user.grade?.label} · {user.registrationId}
           </p>
         </div>
         <div className="flex items-center gap-2">
+          <ThemeToggle />
           <NotificationBell />
-          <Button variant="secondary" onClick={logout}>
+          <Button variant="secondary" onClick={() => void logout()}>
             Log out
           </Button>
         </div>
       </header>
 
-      {isLoading ? <p>Loading…</p> : null}
-      {error ? <p className="text-danger">Could not load dashboard.</p> : null}
+      {isLoading ? <p className="text-muted-foreground">Loading…</p> : null}
+      {error ? <p className="text-destructive">Could not load dashboard.</p> : null}
 
       {data ? (
         <div className="space-y-6">
           <Card>
             <h2 className="font-display text-xl font-semibold">{data.assessment.name}</h2>
-            <p className="mt-2 text-sm text-muted">{data.assessment.instructions}</p>
+            <p className="mt-2 text-sm text-muted-foreground">{data.assessment.instructions}</p>
             <p className="mt-3 text-sm">Timer per subject: {data.assessment.timerMinutes} minutes</p>
             {data.completed ? (
               <div className="mt-4">
@@ -108,7 +110,7 @@ export function StudentDashboardPage() {
                   </Badge>
                 </div>
                 {data.assessment.showScoresToStudent && s.attempt?.score != null ? (
-                  <p className="mt-2 text-sm text-muted">
+                  <p className="mt-2 text-sm text-muted-foreground">
                     Score: {s.attempt.score}/{s.attempt.maxScore}
                   </p>
                 ) : null}

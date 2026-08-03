@@ -122,30 +122,13 @@ authRouter.post('/admin/login', validateBody(adminLoginSchema), async (req, res,
       if (!valid) throw new AppError(401, 'Invalid authenticator code');
     }
 
-    if (user.sessionVersion > 0 && !force) {
-      // soft warn if recently active — still allow force
-      const recent = await prisma.user.findUnique({ where: { id: user.id } });
-      if (recent && recent.sessionVersion > 0 && !force) {
-        // Always allow first login; only conflict when client knows to send force after 409
-        // We emit 409 only when Authorization header present? Simpler: always kick silently unless
-        // client sends check. Plan says warn confirmation — use force flag like student.
-      }
-    }
-
-    // For admin: if force is false and sessionVersion > 0, still allow but return requiresForce once
-    // Practical approach matching student: if sessionVersion > 0 and !force → 409
-    // But first-ever login has sessionVersion 0. After logout we don't decrement — so force after first login always?
-    // Better: track lastLoginAt and only warn if within JWT expiry window.
     const now = new Date();
-    // Use updatedAt as proxy — store lastLogin via update below. For first check use sessionVersion
-    // Actually simplest UX matching plan: bump always; only 409 when client omits force AND we detect
-    // an "active" marker. We'll set a flag via checking if any request happened... Keep same as student:
-    // if sessionVersion > 0 && !force → 409. Client always sends force:true after confirm.
-    // Problem: every re-login needs force. Student has lastLoginAt window. Admin lacks lastLoginAt.
-    // Fix: use sessionVersion > 0 with force optional default true for admin? Or add lastLoginAt.
-    // I'll use: only 409 when force===false explicitly and sessionVersion>0 — client first tries force:false.
+    const hasActiveSession =
+      user.sessionVersion > 0 &&
+      user.lastLoginAt &&
+      now.getTime() - user.lastLoginAt.getTime() < 8 * 60 * 60 * 1000;
 
-    if (user.sessionVersion > 0 && force === false) {
+    if (hasActiveSession && !force) {
       return res.status(409).json({
         error: 'Already signed in on another device',
         code: 'ACTIVE_SESSION',
@@ -155,7 +138,7 @@ authRouter.post('/admin/login', validateBody(adminLoginSchema), async (req, res,
 
     const updated = await prisma.user.update({
       where: { id: user.id },
-      data: { sessionVersion: { increment: 1 } },
+      data: { sessionVersion: { increment: 1 }, lastLoginAt: now },
     });
 
     const token = signToken({
@@ -177,6 +160,25 @@ authRouter.post('/admin/login', validateBody(adminLoginSchema), async (req, res,
         totpEnabled: user.totpEnabled,
       },
     });
+  } catch (err) {
+    next(err);
+  }
+});
+
+authRouter.post('/logout', requireAuth, async (req: AuthedRequest, res, next) => {
+  try {
+    if (req.auth!.typ === 'student') {
+      await prisma.student.update({
+        where: { id: req.auth!.sub },
+        data: { sessionVersion: { increment: 1 }, lastLoginAt: null },
+      });
+    } else {
+      await prisma.user.update({
+        where: { id: req.auth!.sub },
+        data: { sessionVersion: { increment: 1 }, lastLoginAt: null },
+      });
+    }
+    res.json({ ok: true });
   } catch (err) {
     next(err);
   }

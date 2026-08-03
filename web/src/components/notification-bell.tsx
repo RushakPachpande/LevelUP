@@ -30,7 +30,7 @@ export function NotificationBell() {
       >
         <Bell className="h-4 w-4" />
         {data?.unread ? (
-          <span className="ml-1 rounded-full bg-brand-600 px-1.5 text-[10px] text-white">{data.unread}</span>
+          <span className="ml-1 rounded-full bg-primary px-1.5 text-[10px] text-primary-foreground">{data.unread}</span>
         ) : null}
       </Button>
     </div>

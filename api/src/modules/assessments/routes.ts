@@ -144,6 +144,10 @@ assessmentsRouter.post('/:id/publish', async (req: AuthedRequest, res, next) => 
     const schoolId = req.auth!.schoolId!;
     const existing = await prisma.assessment.findFirst({ where: { id: req.params.id, schoolId } });
     if (!existing) throw new AppError(404, 'Assessment not found');
+    // Allow draft and closed → published (republish after close)
+    if (existing.status === AssessmentStatus.published) {
+      return res.json({ assessment: existing });
+    }
     const assessment = await prisma.assessment.update({
       where: { id: existing.id },
       data: { status: AssessmentStatus.published },

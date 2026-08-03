@@ -5,6 +5,7 @@ import { toast } from 'sonner';
 import { API_URL, api } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import { useDebounce } from '@/hooks/use-debounce';
+import { formatDuration } from '@/lib/format';
 import { PageHeader } from '@/components/admin/page-header';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -423,7 +424,7 @@ export function ReportsPage() {
                             {r.isCorrect ? 'correct' : 'wrong'}
                           </Badge>
                         )}
-                        <span className="ml-2 text-muted-foreground">{r.timeSpentMs} ms</span>
+                        <span className="ml-2 text-muted-foreground">{formatDuration(r.timeSpentMs)}</span>
                       </p>
                     </li>
                   ))}
@@ -523,7 +524,7 @@ function ReportTable({
               <td>{(r.subject as { name?: string })?.name}</td>
               <td>{String(r.attempts ?? 0)}</td>
               <td>{r.accuracyPct != null ? `${String(r.accuracyPct)}%` : '—'}</td>
-              <td>{r.avgTimeMs != null ? `${String(r.avgTimeMs)} ms` : '—'}</td>
+              <td>{formatDuration(typeof r.avgTimeMs === 'number' ? r.avgTimeMs : null)}</td>
               <td>{String(r.needsReviewCount ?? 0)}</td>
             </tr>
           ))}

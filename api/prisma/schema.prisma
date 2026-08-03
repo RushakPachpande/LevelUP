@@ -119,18 +119,19 @@ model Subject {
 }
 
 model User {
-  id             String   @id @default(uuid())
-  email          String   @unique
-  passwordHash   String   @map("password_hash")
+  id             String    @id @default(uuid())
+  email          String    @unique
+  passwordHash   String    @map("password_hash")
   name           String
   role           Role
-  schoolId       String?  @map("school_id")
-  isActive       Boolean  @default(true) @map("is_active")
-  sessionVersion Int      @default(0) @map("session_version")
-  totpSecret     String?  @map("totp_secret")
-  totpEnabled    Boolean  @default(false) @map("totp_enabled")
-  createdAt      DateTime @default(now()) @map("created_at")
-  updatedAt      DateTime @updatedAt @map("updated_at")
+  schoolId       String?   @map("school_id")
+  isActive       Boolean   @default(true) @map("is_active")
+  sessionVersion Int       @default(0) @map("session_version")
+  lastLoginAt    DateTime? @map("last_login_at")
+  totpSecret     String?   @map("totp_secret")
+  totpEnabled    Boolean   @default(false) @map("totp_enabled")
+  createdAt      DateTime  @default(now()) @map("created_at")
+  updatedAt      DateTime  @updatedAt @map("updated_at")
 
   school    School?    @relation(fields: [schoolId], references: [id])
   auditLogs AuditLog[]

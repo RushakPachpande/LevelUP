@@ -1,11 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Navigate, useNavigate, useParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { api, assetUrl } from '@/lib/api';
+import { api } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
+import { resolveMediaUrl } from '@/lib/media';
 import { Button } from '@/components/ui/button';
-import { Card } from '@/components/ui/card';
+import { Card, CardContent } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
+import { ThemeToggle } from '@/components/theme-toggle';
 
 type CurrentPayload = {
   expired?: boolean;
@@ -147,16 +149,23 @@ export function AssessmentPage() {
   const q = data?.question;
 
   return (
-    <div className="mx-auto max-w-3xl px-4 py-6" onCopy={(e) => e.preventDefault()}>
+    <div className="mx-auto max-w-3xl px-4 py-6 text-foreground" onCopy={(e) => e.preventDefault()}>
       <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
         <div>
-          <p className="text-sm text-muted">{data?.attempt?.subject.name}</p>
+          <p className="text-sm text-muted-foreground">{data?.attempt?.subject.name}</p>
           <p className="text-sm">
             Question {(data?.attempt?.currentIndex ?? 0) + 1} / {data?.attempt?.total}
           </p>
         </div>
-        <div className={`rounded-lg px-3 py-2 font-mono text-lg ${warn ? 'bg-amber-100 text-warn' : 'bg-white'}`}>
-          {timerLabel}
+        <div className="flex items-center gap-2">
+          <ThemeToggle />
+          <div
+            className={`rounded-lg border border-border px-3 py-2 font-mono text-lg ${
+              warn ? 'bg-amber-100 text-warn dark:bg-amber-950' : 'bg-card'
+            }`}
+          >
+            {timerLabel}
+          </div>
         </div>
       </div>
 
@@ -165,17 +174,25 @@ export function AssessmentPage() {
       ) : null}
 
       <Card>
-        {isLoading ? <p>Loading question…</p> : null}
+        <CardContent className="space-y-4 pt-5">
+        {isLoading ? <p className="text-muted-foreground">Loading question…</p> : null}
         {q ? (
           <div className="space-y-4">
             <h1 className="font-display text-2xl font-semibold">{q.content.text}</h1>
             {q.content.imageUrl ? (
-              <img src={assetUrl(q.content.imageUrl) ?? ''} alt="" className="max-h-64 rounded-lg" />
+              <img
+                src={resolveMediaUrl(q.content.imageUrl) ?? ''}
+                alt=""
+                className="max-h-64 rounded-lg border border-border object-contain"
+              />
             ) : null}
 
             {(q.type === 'single_mcq' || q.type === 'true_false' || q.type === 'image_mcq') &&
               q.content.options?.map((opt) => (
-                <label key={opt} className="flex cursor-pointer items-center gap-3 rounded-lg border border-black/5 p-3 hover:bg-brand-50">
+                <label
+                  key={opt}
+                  className="flex cursor-pointer items-center gap-3 rounded-lg border border-border p-3 hover:bg-accent"
+                >
                   <input
                     type="radio"
                     name="opt"
@@ -188,7 +205,7 @@ export function AssessmentPage() {
 
             {q.type === 'multiple_mcq' &&
               q.content.options?.map((opt) => (
-                <label key={opt} className="flex cursor-pointer items-center gap-3 rounded-lg border border-black/5 p-3">
+                <label key={opt} className="flex cursor-pointer items-center gap-3 rounded-lg border border-border p-3">
                   <input
                     type="checkbox"
                     checked={selectedMulti.includes(opt)}
@@ -204,7 +221,7 @@ export function AssessmentPage() {
 
             {q.type === 'image_selection' &&
               q.content.images?.map((img) => (
-                <label key={img.id} className="flex cursor-pointer items-center gap-3 rounded-lg border border-black/5 p-3">
+                <label key={img.id} className="flex cursor-pointer items-center gap-3 rounded-lg border border-border p-3">
                   <input
                     type="checkbox"
                     checked={selectedMulti.includes(img.id)}
@@ -214,6 +231,13 @@ export function AssessmentPage() {
                       );
                     }}
                   />
+                  {img.url ? (
+                    <img
+                      src={resolveMediaUrl(img.url) ?? ''}
+                      alt={img.label}
+                      className="h-16 w-16 rounded object-cover"
+                    />
+                  ) : null}
                   <span>{img.label}</span>
                 </label>
               ))}
@@ -228,7 +252,7 @@ export function AssessmentPage() {
 
             {(q.type === 'short_text' || q.type === 'long_text') && (
               <textarea
-                className="min-h-28 w-full rounded-lg border border-black/10 p-3"
+                className="min-h-28 w-full rounded-lg border border-input bg-card p-3 text-foreground"
                 value={answer == null ? '' : String(answer)}
                 onChange={(e) => setAnswer(e.target.value)}
                 onPaste={(e) => e.preventDefault()}
@@ -244,6 +268,7 @@ export function AssessmentPage() {
             </Button>
           </div>
         ) : null}
+        </CardContent>
       </Card>
     </div>
   );

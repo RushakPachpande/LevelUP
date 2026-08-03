@@ -35,8 +35,13 @@ export function StudentsPage() {
   const grades = useQuery({
     queryKey: ['grades'],
     enabled: !!token,
-    queryFn: () => api<{ grades: { id: string; label: string }[] }>('/api/settings/grades', { token }),
+    queryFn: () =>
+      api<{ grades: { id: string; label: string; isActive: boolean }[] }>('/api/settings/grades', { token }),
   });
+  const activeGrades = useMemo(
+    () => (grades.data?.grades ?? []).filter((g) => g.isActive !== false),
+    [grades.data?.grades],
+  );
 
   const students = useQuery({
     queryKey: ['students', debouncedQ],
@@ -212,7 +217,7 @@ export function StudentsPage() {
                   onChange={(e) => setForm({ ...form, gradeId: e.target.value })}
                 >
                   <option value="">Select grade</option>
-                  {(grades.data?.grades ?? []).map((g) => (
+                  {activeGrades.map((g) => (
                     <option key={g.id} value={g.id}>
                       {g.label}
                     </option>
