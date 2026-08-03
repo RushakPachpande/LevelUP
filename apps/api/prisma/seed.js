@@ -1,8 +1,9 @@
-import { PrismaClient, QuestionType, SubjectCode } from '@prisma/client';
-import * as bcrypt from 'bcrypt';
-import { SUBJECT_ORDER } from '@levelup/shared';
+const { PrismaClient, QuestionType } = require('@prisma/client');
+const bcrypt = require('bcrypt');
 
 const prisma = new PrismaClient();
+
+const SUBJECT_ORDER = ['english', 'mathematics', 'science', 'social_science'];
 
 async function main() {
   const passwordHash = await bcrypt.hash('admin123', 10);
@@ -50,19 +51,16 @@ async function main() {
         schoolId_registrationId: { schoolId: school.id, registrationId: s.registrationId },
       },
       update: {},
-      create: { ...s, schoolId: school.id, email: `${s.registrationId.toLowerCase()}@demo.local` },
+      create: {
+        ...s,
+        schoolId: school.id,
+        email: `${s.registrationId.toLowerCase()}@demo.local`,
+      },
     });
   }
 
-  const sampleQuestions: {
-    subject: SubjectCode;
-    type: QuestionType;
-    text: string;
-    options?: { id: string; text: string }[];
-    correctAnswer: unknown;
-  }[] = [];
-
-  for (const subject of SUBJECT_ORDER as SubjectCode[]) {
+  const sampleQuestions = [];
+  for (const subject of SUBJECT_ORDER) {
     for (let i = 1; i <= 12; i++) {
       sampleQuestions.push({
         subject,
@@ -111,7 +109,7 @@ async function main() {
           subject: q.subject,
           type: q.type,
           content: { text: q.text, options: q.options },
-          correctAnswer: q.correctAnswer === null ? undefined : (q.correctAnswer as object),
+          correctAnswer: q.correctAnswer === null ? undefined : q.correctAnswer,
           createdById: platform.id,
         },
       });
@@ -122,7 +120,7 @@ async function main() {
     where: { schoolId: school.id, grade: 5, name: 'Grade 5 Demo Assessment' },
   });
   if (!assessment) {
-    assessment = await prisma.assessment.create({
+    await prisma.assessment.create({
       data: {
         schoolId: school.id,
         name: 'Grade 5 Demo Assessment',
@@ -134,7 +132,7 @@ async function main() {
         status: 'published',
         subjects: {
           create: SUBJECT_ORDER.map((subject, index) => ({
-            subject: subject as SubjectCode,
+            subject,
             sortOrder: index + 1,
           })),
         },
