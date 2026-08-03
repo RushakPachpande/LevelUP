@@ -1,18 +1,21 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Navigate, useNavigate, useParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { api } from '@/lib/api';
+import { motion } from 'framer-motion';
+import { api, API_URL } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import { resolveMediaUrl } from '@/lib/media';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { ThemeToggle } from '@/components/theme-toggle';
+import { cn } from '@/lib/utils';
 
 type CurrentPayload = {
   expired?: boolean;
   completed?: boolean;
   subjectComplete?: boolean;
+  autoSubmitted?: boolean;
   attempt?: {
     id: string;
     currentIndex: number;
@@ -20,6 +23,9 @@ type CurrentPayload = {
     deadlineAt: string;
     warningMinutes: number;
     subject: { name: string };
+    paused?: boolean;
+    remainingMs?: number | null;
+    tabSwitchCount?: number;
   };
   question?: {
     id: string;
@@ -34,23 +40,65 @@ type CurrentPayload = {
   serverNow?: string;
 };
 
+function tabSwitchTone(count: number) {
+  if (count <= 5) return 'border-amber-400/50 bg-amber-100 text-amber-900 dark:bg-amber-950/80 dark:text-amber-100';
+  if (count <= 10) return 'border-orange-500/60 bg-orange-100 text-orange-950 dark:bg-orange-950/80 dark:text-orange-100';
+  return 'border-red-500 bg-red-100 text-red-950 dark:bg-red-950/90 dark:text-red-50';
+}
+
+function timerTone(remainingMs: number | null) {
+  if (remainingMs == null) return { className: 'bg-card border-border', pulse: false, strong: false };
+  if (remainingMs <= 2 * 60_000) {
+    return {
+      className: 'border-red-500 bg-red-100 text-red-900 dark:bg-red-950 dark:text-red-100',
+      pulse: true,
+      strong: true,
+    };
+  }
+  if (remainingMs <= 5 * 60_000) {
+    return {
+      className: 'border-amber-500 bg-amber-100 text-amber-950 dark:bg-amber-950 dark:text-amber-100',
+      pulse: true,
+      strong: false,
+    };
+  }
+  return { className: 'bg-card border-border', pulse: false, strong: false };
+}
+
+function beaconPause(attemptId: string, token: string) {
+  const url = `${API_URL}/api/attempts/${attemptId}/pause`;
+  try {
+    void fetch(url, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${token}`,
+        'Content-Type': 'application/json',
+      },
+      body: '{}',
+      keepalive: true,
+    });
+  } catch {
+    // best-effort on unload
+  }
+}
+
 export function AssessmentPage() {
   const { attemptId } = useParams();
   const { token, user } = useAuth();
   const nav = useNavigate();
   const qc = useQueryClient();
   const startedAt = useRef(Date.now());
+  const autoSubmitLock = useRef(false);
   const [answer, setAnswer] = useState<unknown>(null);
   const [selectedMulti, setSelectedMulti] = useState<string[]>([]);
   const [clockOffset, setClockOffset] = useState(0);
   const [remainingMs, setRemainingMs] = useState<number | null>(null);
-  const [warn, setWarn] = useState(false);
-  const [blurCount, setBlurCount] = useState(0);
+  const [tabSwitchCount, setTabSwitchCount] = useState(0);
 
   const enabled = !!attemptId && !!token && user?.role === 'student';
 
   const { data, refetch, isLoading } = useQuery({
-    queryKey: ['attempt-current', attemptId],
+    queryKey: ['attempt-current', attemptId, user?.id],
     queryFn: () => api<CurrentPayload>(`/api/attempts/${attemptId}/current`, { token }),
     enabled,
     refetchOnWindowFocus: false,
@@ -63,36 +111,95 @@ export function AssessmentPage() {
     startedAt.current = Date.now();
     setAnswer(null);
     setSelectedMulti([]);
-  }, [data?.question?.id, data?.serverNow]);
+    if (typeof data?.attempt?.tabSwitchCount === 'number') {
+      setTabSwitchCount(data.attempt.tabSwitchCount);
+    }
+  }, [data?.question?.id, data?.serverNow, data?.attempt?.tabSwitchCount]);
 
   useEffect(() => {
     if (!data?.attempt?.deadlineAt || !enabled) return;
+    if (data.attempt.paused) {
+      setRemainingMs(data.attempt.remainingMs ?? 0);
+      return;
+    }
+
     const tick = () => {
       const now = Date.now() + clockOffset;
       const left = new Date(data.attempt!.deadlineAt).getTime() - now;
       setRemainingMs(left);
-      setWarn(left <= data.attempt!.warningMinutes * 60_000);
-      if (left <= 0) {
-        api(`/api/attempts/${attemptId}/submit`, { method: 'POST', token }).then(() => {
-          nav('/student/subject-complete');
-        });
+      if (left <= 0 && !autoSubmitLock.current) {
+        autoSubmitLock.current = true;
+        api(`/api/attempts/${attemptId}/submit`, {
+          method: 'POST',
+          token,
+          body: JSON.stringify({ auto: true }),
+        })
+          .then(() => {
+            void qc.invalidateQueries({ queryKey: ['student-dashboard', user?.id] });
+            nav('/student/subject-complete');
+          })
+          .catch(() => {
+            autoSubmitLock.current = false;
+          });
       }
     };
     tick();
     const id = setInterval(tick, 1000);
     return () => clearInterval(id);
-  }, [data?.attempt?.deadlineAt, data?.attempt?.warningMinutes, clockOffset, attemptId, token, nav, enabled]);
+  }, [
+    data?.attempt?.deadlineAt,
+    data?.attempt?.paused,
+    data?.attempt?.remainingMs,
+    clockOffset,
+    attemptId,
+    token,
+    nav,
+    enabled,
+    qc,
+    user?.id,
+  ]);
 
+  // Disconnect / page close → pause timer (not tab blur)
+  useEffect(() => {
+    if (!enabled || !attemptId || !token) return;
+
+    const pause = () => beaconPause(attemptId, token);
+
+    const onOffline = () => {
+      pause();
+    };
+    const onPageHide = () => {
+      pause();
+    };
+    const onOnline = () => {
+      void refetch();
+    };
+
+    window.addEventListener('offline', onOffline);
+    window.addEventListener('pagehide', onPageHide);
+    window.addEventListener('online', onOnline);
+    return () => {
+      window.removeEventListener('offline', onOffline);
+      window.removeEventListener('pagehide', onPageHide);
+      window.removeEventListener('online', onOnline);
+    };
+  }, [attemptId, token, enabled, refetch]);
+
+  // Tab switch: count only (does not pause)
   useEffect(() => {
     if (!enabled) return;
     const onVis = () => {
       if (document.visibilityState === 'hidden') {
-        setBlurCount((c) => c + 1);
-        api(`/api/attempts/${attemptId}/event`, {
+        api<{ tabSwitchCount?: number }>(`/api/attempts/${attemptId}/event`, {
           method: 'POST',
           token,
           body: JSON.stringify({ type: 'tab_blur', meta: { at: new Date().toISOString() } }),
-        }).catch(() => undefined);
+        })
+          .then((res) => {
+            if (typeof res.tabSwitchCount === 'number') setTabSwitchCount(res.tabSwitchCount);
+            else setTabSwitchCount((c) => c + 1);
+          })
+          .catch(() => undefined);
       }
     };
     document.addEventListener('visibilitychange', onVis);
@@ -125,7 +232,7 @@ export function AssessmentPage() {
     },
     onSuccess: async (res) => {
       if (res.expired || res.subjectComplete) {
-        await qc.invalidateQueries({ queryKey: ['student-dashboard'] });
+        await qc.invalidateQueries({ queryKey: ['student-dashboard', user?.id] });
         nav('/student/subject-complete');
         return;
       }
@@ -141,135 +248,177 @@ export function AssessmentPage() {
     return `${String(m).padStart(2, '0')}:${String(r).padStart(2, '0')}`;
   }, [remainingMs]);
 
+  const tone = timerTone(remainingMs);
+
   if (!user || user.role !== 'student') return <Navigate to="/login" replace />;
   if (data?.expired || data?.completed) {
     return <Navigate to="/student/subject-complete" replace />;
   }
 
   const q = data?.question;
+  const progressLabel = `Q ${(data?.attempt?.currentIndex ?? 0) + 1}/${data?.attempt?.total ?? '—'}`;
 
   return (
-    <div className="mx-auto max-w-3xl px-4 py-6 text-foreground" onCopy={(e) => e.preventDefault()}>
-      <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <p className="text-sm text-muted-foreground">{data?.attempt?.subject.name}</p>
-          <p className="text-sm">
-            Question {(data?.attempt?.currentIndex ?? 0) + 1} / {data?.attempt?.total}
-          </p>
-        </div>
-        <div className="flex items-center gap-2">
-          <ThemeToggle />
-          <div
-            className={`rounded-lg border border-border px-3 py-2 font-mono text-lg ${
-              warn ? 'bg-amber-100 text-warn dark:bg-amber-950' : 'bg-card'
-            }`}
-          >
-            {timerLabel}
+    <div className="relative min-h-svh overflow-x-hidden text-foreground" onCopy={(e) => e.preventDefault()}>
+      <div
+        aria-hidden
+        className="pointer-events-none absolute inset-0 -z-10"
+        style={{
+          background:
+            'radial-gradient(ellipse 80% 50% at 10% -10%, var(--bg-glow-1), transparent 55%), radial-gradient(ellipse 60% 40% at 90% 0%, var(--bg-glow-2), transparent 50%), var(--background)',
+        }}
+      />
+
+      <header className="sticky top-0 z-40 border-b border-border/80 bg-card/90 backdrop-blur">
+        <div className="mx-auto flex max-w-3xl flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-6">
+          <div className="min-w-0">
+            <p className="truncate text-sm font-medium text-foreground">{data?.attempt?.subject.name}</p>
+            <p className="text-xs text-muted-foreground">{progressLabel}</p>
           </div>
-        </div>
-      </div>
-
-      {blurCount > 0 ? (
-        <p className="mb-3 text-sm text-warn">Tab switch detected ({blurCount}). Stay on this page.</p>
-      ) : null}
-
-      <Card>
-        <CardContent className="space-y-4 pt-5">
-        {isLoading ? <p className="text-muted-foreground">Loading question…</p> : null}
-        {q ? (
-          <div className="space-y-4">
-            <h1 className="font-display text-2xl font-semibold">{q.content.text}</h1>
-            {q.content.imageUrl ? (
-              <img
-                src={resolveMediaUrl(q.content.imageUrl) ?? ''}
-                alt=""
-                className="max-h-64 rounded-lg border border-border object-contain"
-              />
+          <div className="flex flex-wrap items-center gap-2">
+            <ThemeToggle />
+            {tabSwitchCount > 0 ? (
+              <div
+                className={cn(
+                  'rounded-lg border px-2.5 py-1.5 text-xs font-semibold tabular-nums',
+                  tabSwitchTone(tabSwitchCount),
+                )}
+              >
+                Tab switches: {tabSwitchCount}
+              </div>
             ) : null}
-
-            {(q.type === 'single_mcq' || q.type === 'true_false' || q.type === 'image_mcq') &&
-              q.content.options?.map((opt) => (
-                <label
-                  key={opt}
-                  className="flex cursor-pointer items-center gap-3 rounded-lg border border-border p-3 hover:bg-accent"
-                >
-                  <input
-                    type="radio"
-                    name="opt"
-                    checked={answer === opt}
-                    onChange={() => setAnswer(opt)}
-                  />
-                  <span>{opt}</span>
-                </label>
-              ))}
-
-            {q.type === 'multiple_mcq' &&
-              q.content.options?.map((opt) => (
-                <label key={opt} className="flex cursor-pointer items-center gap-3 rounded-lg border border-border p-3">
-                  <input
-                    type="checkbox"
-                    checked={selectedMulti.includes(opt)}
-                    onChange={(e) => {
-                      setSelectedMulti((prev) =>
-                        e.target.checked ? [...prev, opt] : prev.filter((x) => x !== opt),
-                      );
-                    }}
-                  />
-                  <span>{opt}</span>
-                </label>
-              ))}
-
-            {q.type === 'image_selection' &&
-              q.content.images?.map((img) => (
-                <label key={img.id} className="flex cursor-pointer items-center gap-3 rounded-lg border border-border p-3">
-                  <input
-                    type="checkbox"
-                    checked={selectedMulti.includes(img.id)}
-                    onChange={(e) => {
-                      setSelectedMulti((prev) =>
-                        e.target.checked ? [...prev, img.id] : prev.filter((x) => x !== img.id),
-                      );
-                    }}
-                  />
-                  {img.url ? (
-                    <img
-                      src={resolveMediaUrl(img.url) ?? ''}
-                      alt={img.label}
-                      className="h-16 w-16 rounded object-cover"
-                    />
-                  ) : null}
-                  <span>{img.label}</span>
-                </label>
-              ))}
-
-            {q.type === 'numerical' && (
-              <Input
-                type="number"
-                value={answer == null ? '' : String(answer)}
-                onChange={(e) => setAnswer(e.target.value === '' ? null : Number(e.target.value))}
-              />
-            )}
-
-            {(q.type === 'short_text' || q.type === 'long_text') && (
-              <textarea
-                className="min-h-28 w-full rounded-lg border border-input bg-card p-3 text-foreground"
-                value={answer == null ? '' : String(answer)}
-                onChange={(e) => setAnswer(e.target.value)}
-                onPaste={(e) => e.preventDefault()}
-              />
-            )}
-
-            <Button
-              className="w-full sm:w-auto"
-              disabled={submitMut.isPending}
-              onClick={() => submitMut.mutate()}
+            <motion.div
+              className={cn('rounded-lg border px-3 py-2 font-mono text-lg tabular-nums', tone.className)}
+              animate={
+                tone.pulse
+                  ? tone.strong
+                    ? { scale: [1, 1.06, 1], opacity: [1, 0.85, 1] }
+                    : { scale: [1, 1.03, 1] }
+                  : { scale: 1 }
+              }
+              transition={
+                tone.pulse
+                  ? { duration: tone.strong ? 0.7 : 1.2, repeat: Infinity, ease: 'easeInOut' }
+                  : undefined
+              }
             >
-              {submitMut.isPending ? 'Saving…' : 'Submit & next'}
-            </Button>
+              {data?.attempt?.paused ? 'Paused' : timerLabel}
+            </motion.div>
           </div>
+        </div>
+      </header>
+
+      <main className="mx-auto w-full max-w-3xl px-4 py-6 sm:px-6">
+        {data?.attempt?.paused ? (
+          <p className="mb-4 rounded-lg border border-border bg-muted/40 px-3 py-2 text-sm text-muted-foreground">
+            Connection paused — timer resumes when you reconnect.
+          </p>
         ) : null}
-        </CardContent>
-      </Card>
+
+        <Card className="border-border/80 shadow-sm">
+          <CardContent className="space-y-4 pt-5">
+            {isLoading ? <p className="text-muted-foreground">Loading question…</p> : null}
+            {q ? (
+              <div className="space-y-4">
+                <h1 className="font-display text-2xl font-semibold leading-snug">{q.content.text}</h1>
+                {q.content.imageUrl ? (
+                  <img
+                    src={resolveMediaUrl(q.content.imageUrl) ?? ''}
+                    alt=""
+                    className="max-h-64 w-full rounded-lg border border-border object-contain"
+                  />
+                ) : null}
+
+                {(q.type === 'single_mcq' || q.type === 'true_false' || q.type === 'image_mcq') &&
+                  q.content.options?.map((opt) => (
+                    <label
+                      key={opt}
+                      className="flex cursor-pointer items-center gap-3 rounded-lg border border-border p-3 hover:bg-accent"
+                    >
+                      <input
+                        type="radio"
+                        name="opt"
+                        checked={answer === opt}
+                        onChange={() => setAnswer(opt)}
+                      />
+                      <span>{opt}</span>
+                    </label>
+                  ))}
+
+                {q.type === 'multiple_mcq' &&
+                  q.content.options?.map((opt) => (
+                    <label
+                      key={opt}
+                      className="flex cursor-pointer items-center gap-3 rounded-lg border border-border p-3"
+                    >
+                      <input
+                        type="checkbox"
+                        checked={selectedMulti.includes(opt)}
+                        onChange={(e) => {
+                          setSelectedMulti((prev) =>
+                            e.target.checked ? [...prev, opt] : prev.filter((x) => x !== opt),
+                          );
+                        }}
+                      />
+                      <span>{opt}</span>
+                    </label>
+                  ))}
+
+                {q.type === 'image_selection' &&
+                  q.content.images?.map((img) => (
+                    <label
+                      key={img.id}
+                      className="flex cursor-pointer items-center gap-3 rounded-lg border border-border p-3"
+                    >
+                      <input
+                        type="checkbox"
+                        checked={selectedMulti.includes(img.id)}
+                        onChange={(e) => {
+                          setSelectedMulti((prev) =>
+                            e.target.checked ? [...prev, img.id] : prev.filter((x) => x !== img.id),
+                          );
+                        }}
+                      />
+                      {img.url ? (
+                        <img
+                          src={resolveMediaUrl(img.url) ?? ''}
+                          alt={img.label}
+                          className="h-16 w-16 rounded object-cover"
+                        />
+                      ) : null}
+                      <span>{img.label}</span>
+                    </label>
+                  ))}
+
+                {q.type === 'numerical' && (
+                  <Input
+                    type="number"
+                    value={answer == null ? '' : String(answer)}
+                    onChange={(e) => setAnswer(e.target.value === '' ? null : Number(e.target.value))}
+                  />
+                )}
+
+                {(q.type === 'short_text' || q.type === 'long_text') && (
+                  <textarea
+                    className="min-h-28 w-full rounded-lg border border-input bg-card p-3 text-foreground"
+                    value={answer == null ? '' : String(answer)}
+                    onChange={(e) => setAnswer(e.target.value)}
+                    onPaste={(e) => e.preventDefault()}
+                  />
+                )}
+
+                <Button
+                  className="w-full sm:w-auto"
+                  disabled={submitMut.isPending || data?.attempt?.paused}
+                  onClick={() => submitMut.mutate()}
+                >
+                  {submitMut.isPending ? 'Saving…' : 'Submit & next'}
+                </Button>
+              </div>
+            ) : null}
+          </CardContent>
+        </Card>
+      </main>
     </div>
   );
 }

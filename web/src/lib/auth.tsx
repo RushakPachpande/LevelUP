@@ -10,6 +10,7 @@ import {
 } from 'react';
 import { toast } from 'sonner';
 import { api, ApiError, setAuthFailureHandler } from './api';
+import { clearQueryCache } from './query-client';
 
 type AuthUser = {
   id: string;
@@ -61,6 +62,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const setSession = useCallback((nextToken: string, nextUser: AuthUser) => {
     kickedRef.current = false;
+    clearQueryCache();
     setToken(nextToken);
     setUser(nextUser);
     localStorage.setItem(STORAGE_KEY, JSON.stringify({ token: nextToken, user: nextUser }));
@@ -84,6 +86,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const clearLocal = useCallback(() => {
+    clearQueryCache();
     setToken(null);
     setUser(null);
     localStorage.removeItem(STORAGE_KEY);

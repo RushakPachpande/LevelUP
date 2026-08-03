@@ -32,20 +32,20 @@ function relativeTime(iso: string) {
 }
 
 export function NotificationBell() {
-  const { token } = useAuth();
+  const { token, user } = useAuth();
   const qc = useQueryClient();
   const { data, refetch } = useQuery({
-    queryKey: ['notifications'],
+    queryKey: ['notifications', user?.id],
     queryFn: () =>
       api<{ notifications: Notification[]; unread: number }>('/api/notifications', { token }),
-    enabled: !!token,
+    enabled: !!token && !!user?.id,
     refetchInterval: 30_000,
   });
 
   async function markOne(id: string) {
     await api(`/api/notifications/${id}/read`, { method: 'POST', token });
     await refetch();
-    qc.invalidateQueries({ queryKey: ['notifications'] });
+    qc.invalidateQueries({ queryKey: ['notifications', user?.id] });
   }
 
   async function markAll() {

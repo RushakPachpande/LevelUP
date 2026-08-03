@@ -19,6 +19,69 @@ function shuffle<T>(arr: T[]): T[] {
   return a;
 }
 
+function isPaused(attempt: { pausedAt: Date | null; remainingMs: number | null }) {
+  return attempt.pausedAt != null && attempt.remainingMs != null;
+}
+
+/** True when the running deadline has passed, or a paused attempt has no time left. */
+function isTimeExpired(attempt: {
+  pausedAt: Date | null;
+  remainingMs: number | null;
+  deadlineAt: Date;
+}) {
+  if (isPaused(attempt)) return (attempt.remainingMs ?? 0) <= 0;
+  return attempt.deadlineAt.getTime() <= Date.now();
+}
+
+async function pauseAttemptRecord(attemptId: string) {
+  const attempt = await prisma.subjectAttempt.findUnique({ where: { id: attemptId } });
+  if (!attempt || attempt.status !== 'in_progress') return null;
+  if (isPaused(attempt)) {
+    return attempt;
+  }
+  const remainingMs = Math.max(0, attempt.deadlineAt.getTime() - Date.now());
+  return prisma.subjectAttempt.update({
+    where: { id: attemptId },
+    data: {
+      remainingMs,
+      pausedAt: new Date(),
+    },
+  });
+}
+
+/** Unpause: restore deadline from remainingMs, reshuffle unanswered questions only. */
+async function resumeAttemptRecord(attemptId: string) {
+  const attempt = await prisma.subjectAttempt.findUnique({
+    where: { id: attemptId },
+    include: { responses: { select: { questionId: true } } },
+  });
+  if (!attempt || attempt.status !== 'in_progress') return attempt;
+  if (!isPaused(attempt)) return attempt;
+
+  const remaining = Math.max(0, attempt.remainingMs ?? 0);
+  if (remaining <= 0) {
+    await finalizeAttempt(attempt.id, true);
+    return null;
+  }
+
+  const answeredIds = new Set(attempt.responses.map((r) => r.questionId));
+  const answeredInOrder = attempt.questionOrder.filter((id) => answeredIds.has(id));
+  const unanswered = attempt.questionOrder.filter((id) => !answeredIds.has(id));
+  const questionOrder = [...answeredInOrder, ...shuffle(unanswered)];
+  const currentIndex = Math.min(answeredInOrder.length, Math.max(0, questionOrder.length - 1));
+
+  return prisma.subjectAttempt.update({
+    where: { id: attemptId },
+    data: {
+      deadlineAt: new Date(Date.now() + remaining),
+      pausedAt: null,
+      remainingMs: null,
+      questionOrder,
+      currentIndex: answeredInOrder.length < questionOrder.length ? answeredInOrder.length : currentIndex,
+    },
+  });
+}
+
 async function getPublishedAssessmentForStudent(studentId: string) {
   const student = await prisma.student.findUnique({ where: { id: studentId } });
   if (!student) throw new AppError(401, 'Unauthorized');
@@ -146,7 +209,13 @@ attemptsRouter.post(
         throw new AppError(400, 'Subject already completed');
       }
       if (existing && existing.status === 'in_progress') {
-        return res.json({ attemptId: existing.id, resumed: true });
+        if (isTimeExpired(existing)) {
+          await finalizeAttempt(existing.id, true);
+          throw new AppError(400, 'Subject already completed');
+        }
+        const resumed = await resumeAttemptRecord(existing.id);
+        if (!resumed) throw new AppError(400, 'Subject already completed');
+        return res.json({ attemptId: resumed.id, resumed: true });
       }
 
       const now = new Date();
@@ -244,15 +313,27 @@ attemptsRouter.post(
 
 attemptsRouter.get('/:attemptId/current', requireAuth, requireStudent, async (req: AuthedRequest, res, next) => {
   try {
-    const attempt = await prisma.subjectAttempt.findFirst({
+    let attempt = await prisma.subjectAttempt.findFirst({
       where: { id: req.params.attemptId, studentId: req.auth!.sub },
       include: { assessment: true, subject: true },
     });
     if (!attempt) throw new AppError(404, 'Attempt not found');
 
-    if (attempt.status === 'in_progress' && attempt.deadlineAt <= new Date()) {
+    if (attempt.status === 'in_progress' && isPaused(attempt)) {
+      const resumed = await resumeAttemptRecord(attempt.id);
+      if (!resumed) {
+        return res.json({ expired: true, submitted: true, autoSubmitted: true });
+      }
+      attempt = await prisma.subjectAttempt.findFirst({
+        where: { id: resumed.id },
+        include: { assessment: true, subject: true },
+      });
+      if (!attempt) throw new AppError(404, 'Attempt not found');
+    }
+
+    if (attempt.status === 'in_progress' && isTimeExpired(attempt)) {
       await autoSubmitAttempt(attempt.id, true);
-      return res.json({ expired: true, submitted: true });
+      return res.json({ expired: true, submitted: true, autoSubmitted: true });
     }
 
     if (attempt.status !== 'in_progress') {
@@ -260,6 +341,7 @@ attemptsRouter.get('/:attemptId/current', requireAuth, requireStudent, async (re
         completed: true,
         score: attempt.assessment.showScoresToStudent ? attempt.score : undefined,
         maxScore: attempt.assessment.showScoresToStudent ? attempt.maxScore : undefined,
+        autoSubmitted: attempt.autoSubmitted,
       });
     }
 
@@ -271,6 +353,7 @@ attemptsRouter.get('/:attemptId/current', requireAuth, requireStudent, async (re
     if (!question) throw new AppError(500, 'Question missing');
 
     const optionOrders = (attempt.optionOrders ?? {}) as Record<string, string[]>;
+    const paused = isPaused(attempt);
     res.json({
       attempt: {
         id: attempt.id,
@@ -280,6 +363,9 @@ attemptsRouter.get('/:attemptId/current', requireAuth, requireStudent, async (re
         deadlineAt: attempt.deadlineAt,
         warningMinutes: attempt.assessment.warningMinutes,
         startedAt: attempt.startedAt,
+        paused,
+        remainingMs: paused ? attempt.remainingMs : null,
+        tabSwitchCount: attempt.tabSwitchCount,
       },
       question: {
         id: question.id,
@@ -287,6 +373,54 @@ attemptsRouter.get('/:attemptId/current', requireAuth, requireStudent, async (re
         content: stripCorrect(question.content, optionOrders[question.id]),
       },
       serverNow: new Date().toISOString(),
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+attemptsRouter.post('/:attemptId/pause', requireAuth, requireStudent, async (req: AuthedRequest, res, next) => {
+  try {
+    const attempt = await prisma.subjectAttempt.findFirst({
+      where: { id: req.params.attemptId, studentId: req.auth!.sub },
+    });
+    if (!attempt) throw new AppError(404, 'Attempt not found');
+    if (attempt.status !== 'in_progress') return res.json({ ok: true, paused: false });
+
+    if (!isPaused(attempt) && isTimeExpired(attempt)) {
+      await finalizeAttempt(attempt.id, true);
+      return res.json({ ok: true, expired: true, autoSubmitted: true });
+    }
+
+    const paused = await pauseAttemptRecord(attempt.id);
+    res.json({
+      ok: true,
+      paused: true,
+      remainingMs: paused?.remainingMs ?? attempt.remainingMs,
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+attemptsRouter.post('/:attemptId/resume', requireAuth, requireStudent, async (req: AuthedRequest, res, next) => {
+  try {
+    const attempt = await prisma.subjectAttempt.findFirst({
+      where: { id: req.params.attemptId, studentId: req.auth!.sub },
+    });
+    if (!attempt) throw new AppError(404, 'Attempt not found');
+    if (attempt.status !== 'in_progress') return res.json({ ok: true, resumed: false });
+
+    const resumed = await resumeAttemptRecord(attempt.id);
+    if (!resumed) {
+      return res.json({ ok: true, expired: true, autoSubmitted: true });
+    }
+    res.json({
+      ok: true,
+      resumed: true,
+      deadlineAt: resumed.deadlineAt,
+      currentIndex: resumed.currentIndex,
+      tabSwitchCount: resumed.tabSwitchCount,
     });
   } catch (err) {
     next(err);
@@ -314,9 +448,17 @@ attemptsRouter.post(
       });
       if (!attempt || attempt.status !== 'in_progress') throw new AppError(400, 'Attempt not active');
 
-      if (attempt.deadlineAt <= new Date()) {
+      if (isPaused(attempt)) {
+        const resumed = await resumeAttemptRecord(attempt.id);
+        if (!resumed) {
+          return res.json({ expired: true, submitted: true, autoSubmitted: true });
+        }
+        Object.assign(attempt, resumed);
+      }
+
+      if (isTimeExpired(attempt)) {
         await autoSubmitAttempt(attempt.id, true);
-        return res.json({ expired: true, submitted: true });
+        return res.json({ expired: true, submitted: true, autoSubmitted: true });
       }
 
       const questionId = attempt.questionOrder[attempt.currentIndex];
@@ -412,19 +554,26 @@ attemptsRouter.post(
   },
 );
 
-attemptsRouter.post('/:attemptId/submit', requireAuth, requireStudent, async (req: AuthedRequest, res, next) => {
-  try {
-    const attempt = await prisma.subjectAttempt.findFirst({
-      where: { id: req.params.attemptId, studentId: req.auth!.sub },
-    });
-    if (!attempt) throw new AppError(404, 'Attempt not found');
-    if (attempt.status !== 'in_progress') return res.json({ ok: true });
-    await finalizeAttempt(attempt.id, false);
-    res.json({ ok: true });
-  } catch (err) {
-    next(err);
-  }
-});
+attemptsRouter.post(
+  '/:attemptId/submit',
+  requireAuth,
+  requireStudent,
+  validateBody(z.object({ auto: z.boolean().optional() }).default({})),
+  async (req: AuthedRequest, res, next) => {
+    try {
+      const attempt = await prisma.subjectAttempt.findFirst({
+        where: { id: req.params.attemptId, studentId: req.auth!.sub },
+      });
+      if (!attempt) throw new AppError(404, 'Attempt not found');
+      if (attempt.status !== 'in_progress') return res.json({ ok: true });
+      const auto = Boolean(req.body?.auto);
+      await finalizeAttempt(attempt.id, auto);
+      res.json({ ok: true, autoSubmitted: auto });
+    } catch (err) {
+      next(err);
+    }
+  },
+);
 
 attemptsRouter.post(
   '/:attemptId/event',
@@ -433,19 +582,33 @@ attemptsRouter.post(
   validateBody(z.object({ type: z.string(), meta: z.record(z.unknown()).optional() })),
   async (req: AuthedRequest, res, next) => {
     try {
-      // Anti-cheat event sink (tab blur, etc.) — stored lightly as notification payload for MVP
       const attempt = await prisma.subjectAttempt.findFirst({
         where: { id: req.params.attemptId, studentId: req.auth!.sub },
       });
       if (!attempt) throw new AppError(404, 'Attempt not found');
+
+      let tabSwitchCount = attempt.tabSwitchCount;
+      if (req.body.type === 'tab_blur' && attempt.status === 'in_progress') {
+        const updated = await prisma.subjectAttempt.update({
+          where: { id: attempt.id },
+          data: { tabSwitchCount: { increment: 1 } },
+        });
+        tabSwitchCount = updated.tabSwitchCount;
+      }
+
       await notifySchoolAdmins({
         schoolId: attempt.schoolId,
         type: 'anti_cheat',
         title: `Student event: ${req.body.type}`,
         body: `Attempt ${attempt.id}`,
-        payload: { attemptId: attempt.id, studentId: req.auth!.sub, ...req.body.meta },
+        payload: {
+          attemptId: attempt.id,
+          studentId: req.auth!.sub,
+          tabSwitchCount,
+          ...req.body.meta,
+        },
       });
-      res.json({ ok: true });
+      res.json({ ok: true, tabSwitchCount });
     } catch (err) {
       next(err);
     }
@@ -481,6 +644,8 @@ async function finalizeAttempt(attemptId: string, autoSubmitted: boolean) {
       unansweredCount: Math.max(0, unanswered),
       score,
       maxScore: attempt.questionOrder.length,
+      pausedAt: null,
+      remainingMs: null,
     },
   });
 

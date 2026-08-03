@@ -249,6 +249,9 @@ model SubjectAttempt {
   currentIndex    Int           @default(0) @map("current_index")
   startedAt       DateTime      @default(now()) @map("started_at")
   deadlineAt      DateTime      @map("deadline_at")
+  pausedAt        DateTime?     @map("paused_at")
+  remainingMs     Int?          @map("remaining_ms")
+  tabSwitchCount  Int           @default(0) @map("tab_switch_count")
   submittedAt     DateTime?     @map("submitted_at")
   score           Float?
   maxScore        Float?

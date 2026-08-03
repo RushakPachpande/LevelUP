@@ -1,7 +1,8 @@
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { QueryClientProvider } from '@tanstack/react-query';
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { Toaster } from 'sonner';
 import { AuthProvider } from '@/lib/auth';
+import { queryClient } from '@/lib/query-client';
 import { ThemeProvider } from '@/lib/theme';
 import { StudentLoginPage } from '@/pages/student-login';
 import { AdminLoginPage } from '@/pages/admin-login';
@@ -18,24 +19,9 @@ import { ReportsPage } from '@/pages/admin/reports';
 import { SettingsPage } from '@/pages/admin/settings';
 import { UsersPage } from '@/pages/admin/users';
 
-const qc = new QueryClient({
-  defaultOptions: {
-    queries: {
-      staleTime: 15_000,
-      retry: (count, error) => {
-        if (error instanceof Error && 'status' in error && (error as { status: number }).status === 401) {
-          return false;
-        }
-        return count < 1;
-      },
-      refetchOnWindowFocus: false,
-    },
-  },
-});
-
 export default function App() {
   return (
-    <QueryClientProvider client={qc}>
+    <QueryClientProvider client={queryClient}>
       <ThemeProvider>
         <AuthProvider>
           <BrowserRouter>

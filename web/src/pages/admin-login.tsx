@@ -9,13 +9,15 @@ import { Label } from '@/components/ui/label';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { ThemeToggle } from '@/components/theme-toggle';
 
+type Step = 'credentials' | 'totp';
+
 export function AdminLoginPage() {
   const { user, loginAdmin } = useAuth();
   const nav = useNavigate();
+  const [step, setStep] = useState<Step>('credentials');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [totpCode, setTotpCode] = useState('');
-  const [needTotp, setNeedTotp] = useState(false);
   const [pendingForce, setPendingForce] = useState(false);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
@@ -28,10 +30,11 @@ export function AdminLoginPage() {
     setLoading(true);
     setError('');
     try {
-      const result = await loginAdmin(email, password, totpCode || undefined, pendingForce);
+      const code = step === 'totp' ? totpCode.trim() : undefined;
+      const result = await loginAdmin(email, password, code || undefined, pendingForce);
       if (result.totpRequired) {
-        setNeedTotp(true);
-        setError('Enter the code from your authenticator app.');
+        setStep('totp');
+        setTotpCode('');
         return;
       }
       if (result.requiresForce) {
@@ -47,6 +50,8 @@ export function AdminLoginPage() {
     }
   }
 
+  const credentialsLocked = step === 'totp';
+
   return (
     <div className="relative mx-auto flex min-h-svh max-w-md flex-col justify-center px-4 py-10">
       <div className="absolute right-4 top-4">
@@ -59,8 +64,12 @@ export function AdminLoginPage() {
       </div>
       <Card className="border-border/80 shadow-md">
         <CardHeader>
-          <CardTitle>Sign in</CardTitle>
-          <CardDescription>Use your admin email and password.</CardDescription>
+          <CardTitle>{step === 'totp' ? 'Authenticator code' : 'Sign in'}</CardTitle>
+          <CardDescription>
+            {step === 'totp'
+              ? 'Confirm with the code from your authenticator app.'
+              : 'Use your admin email and password.'}
+          </CardDescription>
         </CardHeader>
         <CardContent>
           <form className="space-y-4" onSubmit={submit}>
@@ -73,6 +82,8 @@ export function AdminLoginPage() {
                 onChange={(e) => setEmail(e.target.value)}
                 autoComplete="username"
                 required
+                readOnly={credentialsLocked}
+                disabled={credentialsLocked}
               />
             </div>
             <div className="space-y-2">
@@ -84,19 +95,29 @@ export function AdminLoginPage() {
                 onChange={(e) => setPassword(e.target.value)}
                 autoComplete="current-password"
                 required
+                readOnly={credentialsLocked}
+                disabled={credentialsLocked}
               />
             </div>
-            {needTotp ? (
-              <div className="space-y-2">
-                <Label htmlFor="totp">Authenticator code</Label>
-                <Input
-                  id="totp"
-                  value={totpCode}
-                  onChange={(e) => setTotpCode(e.target.value)}
-                  placeholder="123456"
-                  autoComplete="one-time-code"
-                />
-              </div>
+            {step === 'totp' ? (
+              <>
+                <p className="rounded-lg border border-border bg-muted/40 px-3 py-2 text-sm text-muted-foreground">
+                  Enter your authenticator code to finish signing in.
+                </p>
+                <div className="space-y-2">
+                  <Label htmlFor="totp">Authenticator code</Label>
+                  <Input
+                    id="totp"
+                    value={totpCode}
+                    onChange={(e) => setTotpCode(e.target.value)}
+                    placeholder="123456"
+                    autoComplete="one-time-code"
+                    inputMode="numeric"
+                    autoFocus
+                    required
+                  />
+                </div>
+              </>
             ) : null}
             {error ? (
               <p className="rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-sm text-destructive">
@@ -105,8 +126,29 @@ export function AdminLoginPage() {
             ) : null}
             <Button className="w-full" disabled={loading} type="submit">
               {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
-              {pendingForce ? 'Continue & kick other session' : loading ? 'Signing in…' : 'Sign in'}
+              {pendingForce
+                ? 'Continue & kick other session'
+                : loading
+                  ? 'Signing in…'
+                  : step === 'totp'
+                    ? 'Verify & sign in'
+                    : 'Sign in'}
             </Button>
+            {step === 'totp' && !pendingForce ? (
+              <Button
+                type="button"
+                variant="ghost"
+                className="w-full"
+                disabled={loading}
+                onClick={() => {
+                  setStep('credentials');
+                  setTotpCode('');
+                  setError('');
+                }}
+              >
+                Back to email & password
+              </Button>
+            ) : null}
           </form>
           <p className="mt-5 text-center text-sm text-muted-foreground">
             Student?{' '}

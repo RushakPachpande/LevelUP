@@ -60,9 +60,10 @@ export function StudentDashboardPage() {
   const [startingId, setStartingId] = useState<string | null>(null);
 
   const { data, isLoading, error, refetch } = useQuery({
-    queryKey: ['student-dashboard'],
+    queryKey: ['student-dashboard', user?.id],
     queryFn: () => api<Dashboard>('/api/attempts/dashboard', { token }),
-    enabled: !!token && user?.role === 'student',
+    enabled: !!token && !!user?.id && user.role === 'student',
+    placeholderData: undefined,
   });
 
   if (!user || user.role !== 'student') return <Navigate to="/login" replace />;
