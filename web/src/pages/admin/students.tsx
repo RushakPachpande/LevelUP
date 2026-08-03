@@ -229,6 +229,7 @@ export function StudentsPage() {
       fd.append('file', file);
       const res = await fetch(`${API_URL}/api/students/import`, {
         method: 'POST',
+        credentials: 'include',
         headers: { Authorization: `Bearer ${token}` },
         body: fd,
       });

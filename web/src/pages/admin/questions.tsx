@@ -242,6 +242,7 @@ export function QuestionsPage() {
       fd.append('file', file);
       const res = await fetch(`${API_URL}/api/questions/import`, {
         method: 'POST',
+        credentials: 'include',
         headers: { Authorization: `Bearer ${token}` },
         body: fd,
       });
@@ -273,6 +274,7 @@ export function QuestionsPage() {
         fd.append('subjectId', subjectId!);
         const res = await fetch(`${API_URL}/api/questions/upload-image`, {
           method: 'POST',
+          credentials: 'include',
           headers: { Authorization: `Bearer ${token}` },
           body: fd,
         });

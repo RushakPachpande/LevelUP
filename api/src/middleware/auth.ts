@@ -16,17 +16,37 @@ export async function requireAuth(req: AuthedRequest, _res: Response, next: Next
     const token = header.slice(7);
     const payload = verifyToken(token);
 
+    if (!payload.sid) {
+      throw new AppError(401, 'Unauthorized', 'SESSION_INVALID');
+    }
+
+    const session = await prisma.authSession.findUnique({ where: { id: payload.sid } });
+    if (!session || session.absoluteExpiresAt <= new Date()) {
+      throw new AppError(401, 'Session expired. Please sign in again.', 'SESSION_REVOKED');
+    }
+    // Rotated refresh marks old row revoked+replaced; access JWT may still be valid until its short TTL.
+    // True logout/revoke sets revokedAt without replacedById.
+    if (session.revokedAt && !session.replacedById) {
+      throw new AppError(401, 'Session expired. Please sign in again.', 'SESSION_REVOKED');
+    }
+
     if (payload.typ === 'student') {
       const student = await prisma.student.findUnique({ where: { id: payload.sub } });
       if (!student || !student.isActive) throw new AppError(401, 'Unauthorized');
-      if (student.sessionVersion !== payload.sessionVersion) {
+      if (
+        payload.sessionVersion != null &&
+        student.sessionVersion !== payload.sessionVersion
+      ) {
         throw new AppError(401, 'Session expired. Signed in elsewhere.', 'SESSION_KICKED');
+      }
+      if (session.studentId !== student.id) {
+        throw new AppError(401, 'Unauthorized', 'SESSION_INVALID');
       }
     } else {
       const user = await prisma.user.findUnique({ where: { id: payload.sub } });
       if (!user || !user.isActive) throw new AppError(401, 'Unauthorized');
-      if (user.sessionVersion !== payload.sessionVersion) {
-        throw new AppError(401, 'Session expired. Signed in elsewhere.', 'SESSION_KICKED');
+      if (session.userId !== user.id) {
+        throw new AppError(401, 'Unauthorized', 'SESSION_INVALID');
       }
     }
 

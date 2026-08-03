@@ -1,0 +1,201 @@
+import crypto from 'crypto';
+import type { Response } from 'express';
+import { prisma } from './prisma.js';
+
+export const REFRESH_COOKIE = 'levelup_rt';
+export const TRUSTED_DEVICE_COOKIE = 'levelup_td';
+
+const REFRESH_ABS_MS = 7 * 24 * 60 * 60 * 1000;
+const REFRESH_IDLE_MS = 7 * 24 * 60 * 60 * 1000;
+const TRUSTED_DEVICE_MS = 24 * 60 * 60 * 1000;
+
+export function hashToken(raw: string) {
+  return crypto.createHash('sha256').update(raw).digest('hex');
+}
+
+export function createOpaqueToken() {
+  return crypto.randomBytes(32).toString('base64url');
+}
+
+export function deviceLabel(userAgent?: string | null) {
+  const ua = userAgent || '';
+  let browser = 'Browser';
+  if (/Edg\//i.test(ua)) browser = 'Edge';
+  else if (/Chrome\//i.test(ua) && !/Edg\//i.test(ua)) browser = 'Chrome';
+  else if (/Firefox\//i.test(ua)) browser = 'Firefox';
+  else if (/Safari\//i.test(ua) && !/Chrome\//i.test(ua)) browser = 'Safari';
+
+  let os = 'Unknown OS';
+  if (/Windows/i.test(ua)) os = 'Windows';
+  else if (/Mac OS X|Macintosh/i.test(ua)) os = 'macOS';
+  else if (/Android/i.test(ua)) os = 'Android';
+  else if (/iPhone|iPad/i.test(ua)) os = 'iOS';
+  else if (/Linux/i.test(ua)) os = 'Linux';
+
+  return `${browser} on ${os}`;
+}
+
+function cookieSecure() {
+  return process.env.NODE_ENV === 'production';
+}
+
+export function setRefreshCookie(res: Response, rawToken: string) {
+  res.cookie(REFRESH_COOKIE, rawToken, {
+    httpOnly: true,
+    secure: cookieSecure(),
+    sameSite: 'lax',
+    path: '/',
+    maxAge: REFRESH_ABS_MS,
+  });
+}
+
+export function clearRefreshCookie(res: Response) {
+  res.clearCookie(REFRESH_COOKIE, {
+    httpOnly: true,
+    secure: cookieSecure(),
+    sameSite: 'lax',
+    path: '/',
+  });
+}
+
+export function setTrustedDeviceCookie(res: Response, rawToken: string) {
+  res.cookie(TRUSTED_DEVICE_COOKIE, rawToken, {
+    httpOnly: true,
+    secure: cookieSecure(),
+    sameSite: 'lax',
+    path: '/',
+    maxAge: TRUSTED_DEVICE_MS,
+  });
+}
+
+export function clearTrustedDeviceCookie(res: Response) {
+  res.clearCookie(TRUSTED_DEVICE_COOKIE, {
+    httpOnly: true,
+    secure: cookieSecure(),
+    sameSite: 'lax',
+    path: '/',
+  });
+}
+
+type CreateSessionInput = {
+  userId?: string;
+  studentId?: string;
+  ipAddress?: string | null;
+  userAgent?: string | null;
+};
+
+export async function createAuthSession(input: CreateSessionInput) {
+  const rawRefresh = createOpaqueToken();
+  const now = new Date();
+  const session = await prisma.authSession.create({
+    data: {
+      userId: input.userId,
+      studentId: input.studentId,
+      familyId: crypto.randomUUID(),
+      refreshTokenHash: hashToken(rawRefresh),
+      expiresAt: new Date(now.getTime() + REFRESH_IDLE_MS),
+      absoluteExpiresAt: new Date(now.getTime() + REFRESH_ABS_MS),
+      lastUsedAt: now,
+      ipAddress: input.ipAddress ?? null,
+      userAgent: input.userAgent ?? null,
+      label: deviceLabel(input.userAgent),
+    },
+  });
+  return { session, rawRefresh };
+}
+
+export async function revokeStudentSessions(studentId: string) {
+  await prisma.authSession.updateMany({
+    where: { studentId, revokedAt: null },
+    data: { revokedAt: new Date() },
+  });
+}
+
+export async function revokeSessionById(id: string) {
+  await prisma.authSession.updateMany({
+    where: { id, revokedAt: null },
+    data: { revokedAt: new Date() },
+  });
+}
+
+export async function revokeFamily(familyId: string) {
+  await prisma.authSession.updateMany({
+    where: { familyId, revokedAt: null },
+    data: { revokedAt: new Date() },
+  });
+}
+
+/** Rotate refresh token. Returns null on invalid; throws 'REUSE' on reuse detection. */
+export async function rotateRefreshToken(rawRefresh: string) {
+  const hash = hashToken(rawRefresh);
+  const existing = await prisma.authSession.findUnique({ where: { refreshTokenHash: hash } });
+  if (!existing) return null;
+
+  if (existing.revokedAt || existing.replacedById) {
+    await revokeFamily(existing.familyId);
+    throw new Error('REUSE');
+  }
+
+  const now = new Date();
+  if (existing.absoluteExpiresAt <= now || existing.expiresAt <= now) {
+    await revokeSessionById(existing.id);
+    return null;
+  }
+
+  const rawNext = createOpaqueToken();
+  const next = await prisma.authSession.create({
+    data: {
+      userId: existing.userId,
+      studentId: existing.studentId,
+      familyId: existing.familyId,
+      refreshTokenHash: hashToken(rawNext),
+      expiresAt: new Date(now.getTime() + REFRESH_IDLE_MS),
+      absoluteExpiresAt: existing.absoluteExpiresAt,
+      lastUsedAt: now,
+      ipAddress: existing.ipAddress,
+      userAgent: existing.userAgent,
+      label: existing.label,
+    },
+  });
+
+  await prisma.authSession.update({
+    where: { id: existing.id },
+    data: {
+      replacedById: next.id,
+      revokedAt: now,
+    },
+  });
+
+  return { session: next, rawRefresh: rawNext };
+}
+
+export async function findValidTrustedDevice(userId: string, rawToken: string | undefined) {
+  if (!rawToken) return null;
+  const device = await prisma.trustedDevice.findUnique({
+    where: { tokenHash: hashToken(rawToken) },
+  });
+  if (!device || device.userId !== userId) return null;
+  if (device.revokedAt || device.expiresAt <= new Date()) return null;
+  return device;
+}
+
+export async function createTrustedDevice(opts: {
+  userId: string;
+  ipAddress?: string | null;
+  userAgent?: string | null;
+}) {
+  const raw = createOpaqueToken();
+  const now = new Date();
+  const device = await prisma.trustedDevice.create({
+    data: {
+      userId: opts.userId,
+      tokenHash: hashToken(raw),
+      label: deviceLabel(opts.userAgent),
+      userAgent: opts.userAgent ?? null,
+      ipAddress: opts.ipAddress ?? null,
+      expiresAt: new Date(now.getTime() + TRUSTED_DEVICE_MS),
+      lastUsedAt: now,
+    },
+  });
+  return { device, rawToken: raw };
+}

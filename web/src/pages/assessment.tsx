@@ -70,6 +70,7 @@ function beaconPause(attemptId: string, token: string) {
   try {
     void fetch(url, {
       method: 'POST',
+      credentials: 'include',
       headers: {
         Authorization: `Bearer ${token}`,
         'Content-Type': 'application/json',
@@ -159,7 +160,7 @@ export function AssessmentPage() {
     user?.id,
   ]);
 
-  // Disconnect / page close → pause timer (not tab blur)
+  // Disconnect / page close / SPA leave → pause timer (not tab blur)
   useEffect(() => {
     if (!enabled || !attemptId || !token) return;
 
@@ -171,16 +172,23 @@ export function AssessmentPage() {
     const onPageHide = () => {
       pause();
     };
+    const onBeforeUnload = () => {
+      pause();
+    };
     const onOnline = () => {
       void refetch();
     };
 
     window.addEventListener('offline', onOffline);
     window.addEventListener('pagehide', onPageHide);
+    window.addEventListener('beforeunload', onBeforeUnload);
     window.addEventListener('online', onOnline);
     return () => {
+      // SPA Back / in-app navigation: document may not unload — pause on unmount
+      pause();
       window.removeEventListener('offline', onOffline);
       window.removeEventListener('pagehide', onPageHide);
+      window.removeEventListener('beforeunload', onBeforeUnload);
       window.removeEventListener('online', onOnline);
     };
   }, [attemptId, token, enabled, refetch]);

@@ -193,6 +193,7 @@ export function ReportsPage() {
       if (gradeId) params.set('gradeId', gradeId);
       if (subjectId) params.set('subjectId', subjectId);
       const res = await fetch(`${API_URL}/api/reports/export?${params}`, {
+        credentials: 'include',
         headers: { Authorization: `Bearer ${token}` },
       });
       if (!res.ok) throw new Error('Export failed');

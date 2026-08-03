@@ -1,4 +1,4 @@
-const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:3000';
+const API_URL = import.meta.env.VITE_API_URL || '';
 
 export class ApiError extends Error {
   status: number;
@@ -16,7 +16,7 @@ export class ApiError extends Error {
 type AuthFailureHandler = (err: ApiError) => void;
 let authFailureHandler: AuthFailureHandler | null = null;
 
-/** Called when an authenticated request gets 401 (e.g. session kicked). */
+/** Called when an authenticated request gets 401 after refresh fails. */
 export function setAuthFailureHandler(handler: AuthFailureHandler | null) {
   authFailureHandler = handler;
 }
@@ -27,26 +27,98 @@ function notifyAuthFailure(err: ApiError, hadToken: boolean) {
   }
 }
 
+type AccessTokenGetter = () => string | null;
+type AccessTokenSetter = (token: string | null) => void;
+
+let getAccessToken: AccessTokenGetter = () => null;
+let setAccessToken: AccessTokenSetter = () => undefined;
+let refreshPromise: Promise<string | null> | null = null;
+
+export function bindAccessToken(
+  getter: AccessTokenGetter,
+  setter: AccessTokenSetter,
+) {
+  getAccessToken = getter;
+  setAccessToken = setter;
+}
+
+async function refreshAccessToken(): Promise<string | null> {
+  if (refreshPromise) return refreshPromise;
+  refreshPromise = (async () => {
+    try {
+      const res = await fetch(`${API_URL}/api/auth/refresh`, {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+      });
+      if (!res.ok) return null;
+      const data = (await res.json()) as { token?: string };
+      if (data.token) {
+        setAccessToken(data.token);
+        return data.token;
+      }
+      return null;
+    } catch {
+      return null;
+    } finally {
+      refreshPromise = null;
+    }
+  })();
+  return refreshPromise;
+}
+
+/** Try refresh on boot when sessionStorage is empty but refresh cookie may exist. */
+export async function tryBootstrapSession(): Promise<{ token: string; user: unknown } | null> {
+  try {
+    const res = await fetch(`${API_URL}/api/auth/refresh`, {
+      method: 'POST',
+      credentials: 'include',
+      headers: { 'Content-Type': 'application/json' },
+    });
+    if (!res.ok) return null;
+    const data = (await res.json()) as { token?: string; user?: unknown };
+    if (data.token && data.user) return { token: data.token, user: data.user };
+    return null;
+  } catch {
+    return null;
+  }
+}
+
 export async function api<T>(
   path: string,
-  options: RequestInit & { token?: string | null } = {},
+  options: RequestInit & { token?: string | null; skipAuthRetry?: boolean } = {},
 ): Promise<T> {
-  const { token, headers, ...rest } = options;
-  const res = await fetch(`${API_URL}${path}`, {
-    ...rest,
-    headers: {
-      ...(rest.body instanceof FormData ? {} : { 'Content-Type': 'application/json' }),
-      ...(token ? { Authorization: `Bearer ${token}` } : {}),
-      ...headers,
-    },
-  });
+  const { token, headers, skipAuthRetry, ...rest } = options;
+  const bearer = token ?? getAccessToken();
+
+  const doFetch = (access: string | null | undefined) =>
+    fetch(`${API_URL}${path}`, {
+      ...rest,
+      credentials: 'include',
+      headers: {
+        ...(rest.body instanceof FormData ? {} : { 'Content-Type': 'application/json' }),
+        ...(access ? { Authorization: `Bearer ${access}` } : {}),
+        ...headers,
+      },
+    });
+
+  let res = await doFetch(bearer);
+
+  if (res.status === 401 && !skipAuthRetry && path !== '/api/auth/refresh' && path !== '/api/auth/admin/login' && path !== '/api/auth/student/login') {
+    const next = await refreshAccessToken();
+    if (next) {
+      res = await doFetch(next);
+    }
+  }
 
   const contentType = res.headers.get('content-type') || '';
   if (contentType.includes('application/json')) {
     const data = await res.json();
     if (!res.ok) {
       const err = new ApiError(res.status, data.error || 'Request failed', data.code, data);
-      notifyAuthFailure(err, !!token);
+      if (res.status === 401 && path !== '/api/auth/admin/login' && path !== '/api/auth/student/login') {
+        notifyAuthFailure(err, !!bearer);
+      }
       throw err;
     }
     return data as T;
@@ -54,7 +126,7 @@ export async function api<T>(
 
   if (!res.ok) {
     const err = new ApiError(res.status, 'Request failed');
-    notifyAuthFailure(err, !!token);
+    if (res.status === 401) notifyAuthFailure(err, !!bearer);
     throw err;
   }
   return (await res.blob()) as T;

@@ -81,7 +81,7 @@ function NavLinks({ onNavigate }: { onNavigate?: () => void }) {
 }
 
 export function AdminLayout() {
-  const { user, token, logout, updateUser } = useAuth();
+  const { user, token, ready, logout, updateUser } = useAuth();
   const [mobileOpen, setMobileOpen] = useState(false);
   const [logoutOpen, setLogoutOpen] = useState(false);
   const [loggingOut, setLoggingOut] = useState(false);
@@ -93,6 +93,11 @@ export function AdminLayout() {
   const loc = useLocation();
   const current = links.find((l) => (l.end ? loc.pathname === l.to : loc.pathname.startsWith(l.to)));
 
+  if (!ready) {
+    return (
+      <div className="flex min-h-svh items-center justify-center text-sm text-muted-foreground">Loading…</div>
+    );
+  }
   if (!user || user.role === 'student') return <Navigate to="/admin/login" replace />;
 
   async function confirmLogout() {
@@ -132,6 +137,7 @@ export function AdminLayout() {
       fd.append('file', file);
       const res = await fetch(`${API_URL}/api/users/me/avatar`, {
         method: 'POST',
+        credentials: 'include',
         headers: { Authorization: `Bearer ${token}` },
         body: fd,
       });

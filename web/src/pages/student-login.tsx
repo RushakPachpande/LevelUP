@@ -10,13 +10,18 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { ThemeToggle } from '@/components/theme-toggle';
 
 export function StudentLoginPage() {
-  const { user, loginStudent } = useAuth();
+  const { user, ready, loginStudent } = useAuth();
   const nav = useNavigate();
   const [registrationId, setRegistrationId] = useState('');
   const [error, setError] = useState('');
   const [pendingForce, setPendingForce] = useState(false);
   const [loading, setLoading] = useState(false);
 
+  if (!ready) {
+    return (
+      <div className="flex min-h-svh items-center justify-center text-sm text-muted-foreground">Loading…</div>
+    );
+  }
   if (user?.role === 'student') return <Navigate to="/student" replace />;
   if (user && user.role !== 'student') return <Navigate to="/admin" replace />;
 

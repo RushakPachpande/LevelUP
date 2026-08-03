@@ -1,6 +1,18 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { CheckCircle2, Loader2, Pencil, Plus, Power, PowerOff, RefreshCw, Shield, ShieldOff } from 'lucide-react';
+import {
+  CheckCircle2,
+  Loader2,
+  Monitor,
+  Pencil,
+  Plus,
+  Power,
+  PowerOff,
+  RefreshCw,
+  Shield,
+  ShieldOff,
+  Trash2,
+} from 'lucide-react';
 import { toast } from 'sonner';
 import { api, ApiError } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
@@ -16,6 +28,35 @@ import { ConfirmDialog } from '@/components/confirm-dialog';
 
 type Grade = { id: string; label: string; level: number; isActive: boolean };
 type Subject = { id: string; code: string; name: string; sortOrder: number; isActive: boolean };
+
+type AuthSessionRow = {
+  id: string;
+  label: string | null;
+  ipAddress: string | null;
+  lastUsedAt: string | null;
+  createdAt: string;
+  absoluteExpiresAt: string;
+  current: boolean;
+};
+
+type TrustedDeviceRow = {
+  id: string;
+  label: string;
+  ipAddress: string | null;
+  expiresAt: string;
+  lastUsedAt: string | null;
+  createdAt: string;
+  current: boolean;
+};
+
+function formatWhen(iso?: string | null) {
+  if (!iso) return '—';
+  try {
+    return new Date(iso).toLocaleString();
+  } catch {
+    return iso;
+  }
+}
 
 export function SettingsPage() {
   const { token, user, updateUser } = useAuth();
@@ -58,6 +99,49 @@ export function SettingsPage() {
     queryKey: ['subjects'],
     enabled: !!token,
     queryFn: () => api<{ subjects: Subject[] }>('/api/settings/subjects', { token }),
+  });
+  const sessions = useQuery({
+    queryKey: ['auth-sessions', user?.id],
+    enabled: !!token && !!user?.id,
+    queryFn: () => api<{ sessions: AuthSessionRow[] }>('/api/auth/sessions', { token }),
+  });
+  const trustedDevices = useQuery({
+    queryKey: ['trusted-devices', user?.id],
+    enabled: !!token && !!user?.id,
+    queryFn: () => api<{ devices: TrustedDeviceRow[] }>('/api/auth/trusted-devices', { token }),
+  });
+
+  const revokeSession = useMutation({
+    mutationFn: (id: string) => api(`/api/auth/sessions/${id}`, { method: 'DELETE', token }),
+    onSuccess: () => {
+      toast.success('Session revoked');
+      qc.invalidateQueries({ queryKey: ['auth-sessions'] });
+    },
+    onError: (e: Error) => toast.error(e.message || 'Failed to revoke session'),
+  });
+  const revokeOtherSessions = useMutation({
+    mutationFn: () => api('/api/auth/sessions', { method: 'DELETE', token }),
+    onSuccess: () => {
+      toast.success('Other sessions signed out');
+      qc.invalidateQueries({ queryKey: ['auth-sessions'] });
+    },
+    onError: (e: Error) => toast.error(e.message || 'Failed to revoke sessions'),
+  });
+  const forgetDevice = useMutation({
+    mutationFn: (id: string) => api(`/api/auth/trusted-devices/${id}`, { method: 'DELETE', token }),
+    onSuccess: () => {
+      toast.success('Trusted device forgotten');
+      qc.invalidateQueries({ queryKey: ['trusted-devices'] });
+    },
+    onError: (e: Error) => toast.error(e.message || 'Failed to forget device'),
+  });
+  const forgetAllDevices = useMutation({
+    mutationFn: () => api('/api/auth/trusted-devices', { method: 'DELETE', token }),
+    onSuccess: () => {
+      toast.success('All trusted devices forgotten');
+      qc.invalidateQueries({ queryKey: ['trusted-devices'] });
+    },
+    onError: (e: Error) => toast.error(e.message || 'Failed to forget devices'),
   });
 
   const setupTotp = useMutation({
@@ -307,6 +391,121 @@ export function SettingsPage() {
               </div>
             </div>
           ) : null}
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader className="flex flex-row flex-wrap items-start justify-between gap-3 space-y-0">
+          <div>
+            <CardTitle className="flex items-center gap-2">
+              <Monitor className="h-5 w-5" />
+              Active Sessions
+            </CardTitle>
+            <CardDescription>
+              Signed-in browsers and devices remembered for 2FA. Only your account is shown.
+            </CardDescription>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={revokeOtherSessions.isPending || !(sessions.data?.sessions.some((s) => !s.current))}
+              onClick={() => revokeOtherSessions.mutate()}
+            >
+              {revokeOtherSessions.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
+              Sign out other sessions
+            </Button>
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={forgetAllDevices.isPending || !(trustedDevices.data?.devices.length)}
+              onClick={() => forgetAllDevices.mutate()}
+            >
+              {forgetAllDevices.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
+              Forget all trusted devices
+            </Button>
+          </div>
+        </CardHeader>
+        <CardContent className="space-y-6">
+          <div className="space-y-2">
+            <p className="text-sm font-medium">Sessions</p>
+            {sessions.isPending ? (
+              <Skeleton className="h-16 w-full" />
+            ) : (sessions.data?.sessions.length ?? 0) === 0 ? (
+              <p className="text-sm text-muted-foreground">No active sessions.</p>
+            ) : (
+              <ul className="divide-y divide-border rounded-lg border border-border">
+                {(sessions.data?.sessions ?? []).map((s) => (
+                  <li key={s.id} className="flex flex-wrap items-center justify-between gap-3 px-3 py-3">
+                    <div className="min-w-0">
+                      <p className="font-medium">
+                        {s.label || 'Unknown device'}
+                        {s.current ? (
+                          <Badge className="ml-2" tone="success">
+                            This device
+                          </Badge>
+                        ) : null}
+                      </p>
+                      <p className="text-xs text-muted-foreground">
+                        {s.ipAddress || 'IP unknown'} · Last used {formatWhen(s.lastUsedAt)}
+                      </p>
+                    </div>
+                    {!s.current ? (
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        disabled={revokeSession.isPending}
+                        onClick={() => revokeSession.mutate(s.id)}
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                        Revoke
+                      </Button>
+                    ) : null}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+
+          <div className="space-y-2">
+            <p className="text-sm font-medium">Trusted devices (skip 2FA for 24h)</p>
+            {trustedDevices.isPending ? (
+              <Skeleton className="h-16 w-full" />
+            ) : (trustedDevices.data?.devices.length ?? 0) === 0 ? (
+              <p className="text-sm text-muted-foreground">
+                No remembered devices. Use “Remember this device” on the next 2FA login.
+              </p>
+            ) : (
+              <ul className="divide-y divide-border rounded-lg border border-border">
+                {(trustedDevices.data?.devices ?? []).map((d) => (
+                  <li key={d.id} className="flex flex-wrap items-center justify-between gap-3 px-3 py-3">
+                    <div className="min-w-0">
+                      <p className="font-medium">
+                        {d.label}
+                        {d.current ? (
+                          <Badge className="ml-2" tone="success">
+                            This browser
+                          </Badge>
+                        ) : null}
+                      </p>
+                      <p className="text-xs text-muted-foreground">
+                        Expires {formatWhen(d.expiresAt)} · Last used {formatWhen(d.lastUsedAt)}
+                      </p>
+                    </div>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      disabled={forgetDevice.isPending}
+                      onClick={() => forgetDevice.mutate(d.id)}
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                      Forget
+                    </Button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
         </CardContent>
       </Card>
 

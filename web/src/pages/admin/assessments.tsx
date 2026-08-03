@@ -1,17 +1,20 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Eye, Loader2, Pencil, Plus, Power, PowerOff } from 'lucide-react';
+import { Eye, Loader2, Pencil, Plus, Power, PowerOff, Search } from 'lucide-react';
 import { toast } from 'sonner';
 import { api } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
+import { useDebounce } from '@/hooks/use-debounce';
 import { PageHeader } from '@/components/admin/page-header';
+import { AdminPagination } from '@/components/admin/pagination';
 import { DataTable, RetryBlock, type Column } from '@/components/admin/data-table';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
 import { Badge } from '@/components/ui/badge';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Sheet, SheetBody, SheetContent, SheetFooter, SheetHeader, SheetTitle } from '@/components/ui/sheet';
 import { DateTimePicker } from '@/components/ui/date-time-picker';
 import { ConfirmDialog } from '@/components/confirm-dialog';
@@ -74,6 +77,13 @@ function statusTone(status: string): 'success' | 'warn' | 'danger' | 'default' {
   return 'default';
 }
 
+function statusLabel(status: string) {
+  if (status === 'published') return 'Published';
+  if (status === 'draft') return 'Draft';
+  if (status === 'closed') return 'Closed';
+  return status;
+}
+
 export function AssessmentsPage() {
   const { token } = useAuth();
   const nav = useNavigate();
@@ -86,6 +96,13 @@ export function AssessmentsPage() {
     action: 'publish' | 'close';
     label: string;
   } | null>(null);
+
+  const [q, setQ] = useState('');
+  const debouncedQ = useDebounce(q, 300);
+  const [statusFilter, setStatusFilter] = useState<string>('all');
+  const [gradeFilter, setGradeFilter] = useState<string>('all');
+  const [page, setPage] = useState(1);
+  const [limit, setLimit] = useState(20);
 
   const grades = useQuery({
     queryKey: ['grades'],
@@ -115,6 +132,34 @@ export function AssessmentsPage() {
     () => (subjects.data?.subjects ?? []).filter((s) => s.isActive !== false),
     [subjects.data?.subjects],
   );
+
+  const filtered = useMemo(() => {
+    let rows = assessments.data?.assessments ?? [];
+    const needle = debouncedQ.trim().toLowerCase();
+    if (needle) {
+      rows = rows.filter(
+        (a) =>
+          a.name.toLowerCase().includes(needle) || a.grade.label.toLowerCase().includes(needle),
+      );
+    }
+    if (statusFilter !== 'all') {
+      rows = rows.filter((a) => a.status === statusFilter);
+    }
+    if (gradeFilter !== 'all') {
+      rows = rows.filter((a) => a.gradeId === gradeFilter || a.grade.id === gradeFilter);
+    }
+    return rows;
+  }, [assessments.data?.assessments, debouncedQ, statusFilter, gradeFilter]);
+
+  const total = filtered.length;
+  const pageRows = useMemo(() => {
+    const start = (page - 1) * limit;
+    return filtered.slice(start, start + limit);
+  }, [filtered, page, limit]);
+
+  useEffect(() => {
+    setPage(1);
+  }, [debouncedQ, statusFilter, gradeFilter]);
 
   useEffect(() => {
     if (!form.subjectIds.length && activeSubjects.length) {
@@ -208,49 +253,76 @@ export function AssessmentsPage() {
       {
         key: 'name',
         header: 'Name',
+        className: 'min-w-[10rem]',
         cell: (a) => (
-          <div>
-            <p className="font-medium">{a.name}</p>
-            <p className="text-xs text-muted-foreground">{a.grade.label}</p>
+          <div className="min-w-0">
+            <p className="truncate font-medium text-foreground">{a.name}</p>
+            <div className="mt-1">
+              <Badge tone="default" className="font-normal">
+                {a.grade.label}
+              </Badge>
+            </div>
           </div>
         ),
       },
       {
         key: 'status',
         header: 'Status',
-        cell: (a) => <Badge tone={statusTone(a.status)}>{a.status}</Badge>,
+        className: 'whitespace-nowrap',
+        cell: (a) => <Badge tone={statusTone(a.status)}>{statusLabel(a.status)}</Badge>,
       },
       {
         key: 'config',
         header: 'Config',
+        className: 'hidden md:table-cell',
         cell: (a) => (
-          <span className="text-muted-foreground">
-            {a.questionsPerSubject} q · {a.timerMinutes}m · pass {a.passingScore}%
+          <span
+            className="text-sm text-muted-foreground"
+            title={`${a.questionsPerSubject} questions · ${a.timerMinutes} min · pass ${a.passingScore}%`}
+          >
+            {a.questionsPerSubject} q · {a.timerMinutes}m · {a.passingScore}%
           </span>
         ),
       },
       {
         key: 'subjects',
         header: 'Subjects',
-        cell: (a) => a.subjects.map((s) => s.subject.name).join(' → '),
+        className: 'hidden lg:table-cell max-w-[14rem]',
+        cell: (a) => {
+          const chain = a.subjects.map((s) => s.subject.name).join(' → ');
+          return (
+            <span className="block truncate text-sm text-muted-foreground" title={chain}>
+              {chain || '—'}
+            </span>
+          );
+        },
       },
       {
         key: 'scores',
         header: 'Scores',
-        cell: (a) => (a.showScoresToStudent ? 'Visible' : 'Hidden'),
+        className: 'hidden sm:table-cell whitespace-nowrap',
+        cell: (a) => (
+          <Badge tone={a.showScoresToStudent ? 'success' : 'default'}>
+            {a.showScoresToStudent ? 'Visible' : 'Hidden'}
+          </Badge>
+        ),
       },
       {
         key: 'actions',
-        header: 'Actions',
+        header: '',
+        className: 'text-right',
         cell: (a) => (
-          <div className="flex flex-wrap gap-2" onClick={(e) => e.stopPropagation()}>
+          <div
+            className="flex flex-nowrap items-center justify-end gap-1.5"
+            onClick={(e) => e.stopPropagation()}
+          >
             <Button size="sm" variant="outline" onClick={() => nav(`/admin/assessments/${a.id}`)}>
               <Eye className="h-3.5 w-3.5" />
-              Open
+              <span className="hidden sm:inline">Open</span>
             </Button>
             <Button size="sm" variant="outline" onClick={() => openEdit(a.id)}>
               <Pencil className="h-3.5 w-3.5" />
-              Edit
+              <span className="hidden sm:inline">Edit</span>
             </Button>
             {a.status === 'draft' || a.status === 'closed' ? (
               <Button
@@ -264,7 +336,7 @@ export function AssessmentsPage() {
                 }
               >
                 <Power className="h-3.5 w-3.5" />
-                {a.status === 'closed' ? 'Republish' : 'Publish'}
+                <span className="hidden sm:inline">{a.status === 'closed' ? 'Republish' : 'Publish'}</span>
               </Button>
             ) : null}
             {a.status === 'published' ? (
@@ -274,14 +346,14 @@ export function AssessmentsPage() {
                 onClick={() => setStatusConfirm({ id: a.id, action: 'close', label: 'Close' })}
               >
                 <PowerOff className="h-3.5 w-3.5" />
-                Close
+                <span className="hidden sm:inline">Close</span>
               </Button>
             ) : null}
           </div>
         ),
       },
     ],
-    [statusMut, nav],
+    [nav],
   );
 
   function toggleSubject(id: string) {
@@ -295,7 +367,11 @@ export function AssessmentsPage() {
     <div>
       <PageHeader
         title="Assessments"
-        description="Create, configure, publish, and update grade assessments."
+        description={
+          assessments.isPending
+            ? 'Create, configure, publish, and update grade assessments.'
+            : `${total} assessment${total === 1 ? '' : 's'}${debouncedQ || statusFilter !== 'all' || gradeFilter !== 'all' ? ' matching filters' : ''}`
+        }
         actions={
           <Button onClick={openCreate}>
             <Plus className="h-4 w-4" />
@@ -303,6 +379,42 @@ export function AssessmentsPage() {
           </Button>
         }
       />
+
+      <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-center">
+        <div className="relative min-w-0 flex-1">
+          <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+          <Input
+            className="pl-9"
+            placeholder="Search by name or grade…"
+            value={q}
+            onChange={(e) => setQ(e.target.value)}
+          />
+        </div>
+        <Select value={statusFilter} onValueChange={setStatusFilter}>
+          <SelectTrigger className="w-full sm:w-40">
+            <SelectValue placeholder="Status" />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="all">All statuses</SelectItem>
+            <SelectItem value="draft">Draft</SelectItem>
+            <SelectItem value="published">Published</SelectItem>
+            <SelectItem value="closed">Closed</SelectItem>
+          </SelectContent>
+        </Select>
+        <Select value={gradeFilter} onValueChange={setGradeFilter}>
+          <SelectTrigger className="w-full sm:w-44">
+            <SelectValue placeholder="Grade" />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="all">All grades</SelectItem>
+            {activeGrades.map((g) => (
+              <SelectItem key={g.id} value={g.id}>
+                {g.label}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      </div>
 
       {assessments.isError ? (
         <RetryBlock
@@ -312,7 +424,7 @@ export function AssessmentsPage() {
       ) : (
         <DataTable
           columns={columns}
-          rows={assessments.data?.assessments ?? []}
+          rows={pageRows}
           loading={assessments.isPending}
           emptyTitle="No assessments yet"
           emptyDescription="Create your first assessment for a grade."
@@ -323,6 +435,20 @@ export function AssessmentsPage() {
               Create assessment
             </Button>
           }
+          footer={
+            total > 0 ? (
+              <AdminPagination
+                page={page}
+                limit={limit}
+                total={total}
+                onPageChange={setPage}
+                onLimitChange={(n) => {
+                  setLimit(n);
+                  setPage(1);
+                }}
+              />
+            ) : null
+          }
         />
       )}
 
@@ -332,122 +458,138 @@ export function AssessmentsPage() {
             <SheetTitle>{editingId ? 'Edit assessment' : 'Create assessment'}</SheetTitle>
           </SheetHeader>
           <div className="flex min-h-0 flex-1 flex-col">
-          <SheetBody className="space-y-4">
-            <div className="space-y-2">
-              <Label>Name</Label>
-              <Input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
-            </div>
-            <div className="space-y-2">
-              <Label>Grade</Label>
-              <select
-                className="flex h-10 w-full rounded-lg border border-input bg-card px-3 text-sm"
-                value={form.gradeId}
-                onChange={(e) => setForm({ ...form, gradeId: e.target.value })}
-              >
-                <option value="">Select grade</option>
-                {activeGrades.map((g) => (
-                  <option key={g.id} value={g.id}>
-                    {g.label}
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div className="grid gap-3 sm:grid-cols-2">
+            <SheetBody className="space-y-4">
               <div className="space-y-2">
-                <Label>Questions / subject</Label>
-                <Input
-                  type="number"
-                  value={form.questionsPerSubject}
-                  onChange={(e) => setForm({ ...form, questionsPerSubject: Number(e.target.value) })}
-                />
+                <Label>Name</Label>
+                <Input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
               </div>
               <div className="space-y-2">
-                <Label>Timer (minutes)</Label>
-                <Input
-                  type="number"
-                  value={form.timerMinutes}
-                  onChange={(e) => setForm({ ...form, timerMinutes: Number(e.target.value) })}
-                />
+                <Label>Grade</Label>
+                <Select
+                  value={form.gradeId || undefined}
+                  onValueChange={(v) => setForm({ ...form, gradeId: v })}
+                >
+                  <SelectTrigger>
+                    <SelectValue placeholder="Select grade" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {activeGrades.map((g) => (
+                      <SelectItem key={g.id} value={g.id}>
+                        {g.label}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
               </div>
-              <div className="space-y-2">
-                <Label>Warning (minutes)</Label>
-                <Input
-                  type="number"
-                  value={form.warningMinutes}
-                  onChange={(e) => setForm({ ...form, warningMinutes: Number(e.target.value) })}
-                />
-              </div>
-              <div className="space-y-2">
-                <Label>Passing score %</Label>
-                <Input
-                  type="number"
-                  value={form.passingScore}
-                  onChange={(e) => setForm({ ...form, passingScore: Number(e.target.value) })}
-                />
-              </div>
-              <div className="space-y-2 sm:col-span-2">
-                <Label>Starts at</Label>
-                <DateTimePicker
-                  value={form.startsAt ? new Date(form.startsAt) : null}
-                  onChange={(d) => setForm({ ...form, startsAt: d ? d.toISOString() : '' })}
-                  placeholder="Optional start date & time"
-                />
-              </div>
-              <div className="space-y-2 sm:col-span-2">
-                <Label>Ends at</Label>
-                <DateTimePicker
-                  value={form.endsAt ? new Date(form.endsAt) : null}
-                  onChange={(d) => setForm({ ...form, endsAt: d ? d.toISOString() : '' })}
-                  placeholder="Optional end date & time"
-                />
-              </div>
-            </div>
-            <div className="space-y-2">
-              <Label>Instructions</Label>
-              <Textarea value={form.instructions} onChange={(e) => setForm({ ...form, instructions: e.target.value })} />
-            </div>
-            <div className="grid gap-2 sm:grid-cols-2">
-              {(
-                [
-                  ['shuffleQuestions', 'Shuffle questions'],
-                  ['shuffleOptions', 'Shuffle options'],
-                  ['showScoresToStudent', 'Show scores to students'],
-                ] as const
-              ).map(([key, label]) => (
-                <label key={key} className="flex items-center gap-2 rounded-lg border border-border px-3 py-2 text-sm">
-                  <input
-                    type="checkbox"
-                    checked={form[key]}
-                    onChange={(e) => setForm({ ...form, [key]: e.target.checked })}
+              <div className="grid gap-3 sm:grid-cols-2">
+                <div className="space-y-2">
+                  <Label>Questions / subject</Label>
+                  <Input
+                    type="number"
+                    value={form.questionsPerSubject}
+                    onChange={(e) => setForm({ ...form, questionsPerSubject: Number(e.target.value) })}
                   />
-                  {label}
-                </label>
-              ))}
-            </div>
-            <div className="space-y-2">
-              <Label>Subject order</Label>
+                </div>
+                <div className="space-y-2">
+                  <Label>Timer (minutes)</Label>
+                  <Input
+                    type="number"
+                    value={form.timerMinutes}
+                    onChange={(e) => setForm({ ...form, timerMinutes: Number(e.target.value) })}
+                  />
+                </div>
+                <div className="space-y-2">
+                  <Label>Warning (minutes)</Label>
+                  <Input
+                    type="number"
+                    value={form.warningMinutes}
+                    onChange={(e) => setForm({ ...form, warningMinutes: Number(e.target.value) })}
+                  />
+                </div>
+                <div className="space-y-2">
+                  <Label>Passing score %</Label>
+                  <Input
+                    type="number"
+                    value={form.passingScore}
+                    onChange={(e) => setForm({ ...form, passingScore: Number(e.target.value) })}
+                  />
+                </div>
+                <div className="space-y-2 sm:col-span-2">
+                  <Label>Starts at</Label>
+                  <DateTimePicker
+                    value={form.startsAt ? new Date(form.startsAt) : null}
+                    onChange={(d) => setForm({ ...form, startsAt: d ? d.toISOString() : '' })}
+                    placeholder="Optional start date & time"
+                  />
+                </div>
+                <div className="space-y-2 sm:col-span-2">
+                  <Label>Ends at</Label>
+                  <DateTimePicker
+                    value={form.endsAt ? new Date(form.endsAt) : null}
+                    onChange={(d) => setForm({ ...form, endsAt: d ? d.toISOString() : '' })}
+                    placeholder="Optional end date & time"
+                  />
+                </div>
+              </div>
               <div className="space-y-2">
-                {activeSubjects.map((s) => (
-                  <label key={s.id} className="flex items-center gap-2 rounded-lg border border-border px-3 py-2 text-sm">
-                    <input type="checkbox" checked={form.subjectIds.includes(s.id)} onChange={() => toggleSubject(s.id)} />
-                    {s.name}
+                <Label>Instructions</Label>
+                <Textarea
+                  value={form.instructions}
+                  onChange={(e) => setForm({ ...form, instructions: e.target.value })}
+                />
+              </div>
+              <div className="grid gap-2 sm:grid-cols-2">
+                {(
+                  [
+                    ['shuffleQuestions', 'Shuffle questions'],
+                    ['shuffleOptions', 'Shuffle options'],
+                    ['showScoresToStudent', 'Show scores to students'],
+                  ] as const
+                ).map(([key, label]) => (
+                  <label
+                    key={key}
+                    className="flex items-center gap-2 rounded-lg border border-border px-3 py-2 text-sm"
+                  >
+                    <input
+                      type="checkbox"
+                      checked={form[key]}
+                      onChange={(e) => setForm({ ...form, [key]: e.target.checked })}
+                    />
+                    {label}
                   </label>
                 ))}
               </div>
-            </div>
-          </SheetBody>
-          <SheetFooter>
-            <Button variant="outline" onClick={() => setOpen(false)}>
-              Cancel
-            </Button>
-            <Button
-              disabled={saveMut.isPending || !form.name || !form.gradeId || !form.subjectIds.length}
-              onClick={() => saveMut.mutate()}
-            >
-              {saveMut.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
-              {editingId ? 'Save changes' : 'Create'}
-            </Button>
-          </SheetFooter>
+              <div className="space-y-2">
+                <Label>Subject order</Label>
+                <div className="space-y-2">
+                  {activeSubjects.map((s) => (
+                    <label
+                      key={s.id}
+                      className="flex items-center gap-2 rounded-lg border border-border px-3 py-2 text-sm"
+                    >
+                      <input
+                        type="checkbox"
+                        checked={form.subjectIds.includes(s.id)}
+                        onChange={() => toggleSubject(s.id)}
+                      />
+                      {s.name}
+                    </label>
+                  ))}
+                </div>
+              </div>
+            </SheetBody>
+            <SheetFooter>
+              <Button variant="outline" onClick={() => setOpen(false)}>
+                Cancel
+              </Button>
+              <Button
+                disabled={saveMut.isPending || !form.name || !form.gradeId || !form.subjectIds.length}
+                onClick={() => saveMut.mutate()}
+              >
+                {saveMut.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
+                {editingId ? 'Save changes' : 'Create'}
+              </Button>
+            </SheetFooter>
           </div>
         </SheetContent>
       </Sheet>

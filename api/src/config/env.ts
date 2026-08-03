@@ -4,7 +4,7 @@ import { z } from 'zod';
 const envSchema = z.object({
   DATABASE_URL: z.string().min(1),
   JWT_SECRET: z.string().min(16),
-  JWT_EXPIRES_IN: z.string().default('8h'),
+  JWT_EXPIRES_IN: z.string().default('15m'),
   PORT: z.coerce.number().default(3000),
   UPLOAD_DIR: z.string().default('./uploads'),
   CORS_ORIGIN: z.string().default('http://localhost:5173'),

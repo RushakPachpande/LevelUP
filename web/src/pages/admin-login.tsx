@@ -12,15 +12,23 @@ import { ThemeToggle } from '@/components/theme-toggle';
 type Step = 'credentials' | 'totp';
 
 export function AdminLoginPage() {
-  const { user, loginAdmin } = useAuth();
+  const { user, ready, loginAdmin } = useAuth();
   const nav = useNavigate();
   const [step, setStep] = useState<Step>('credentials');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [totpCode, setTotpCode] = useState('');
-  const [pendingForce, setPendingForce] = useState(false);
+  const [rememberDevice, setRememberDevice] = useState(false);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
+
+  if (!ready) {
+    return (
+      <div className="flex min-h-svh items-center justify-center text-sm text-muted-foreground">
+        Loading…
+      </div>
+    );
+  }
 
   if (user && user.role !== 'student') return <Navigate to="/admin" replace />;
   if (user?.role === 'student') return <Navigate to="/student" replace />;
@@ -31,15 +39,12 @@ export function AdminLoginPage() {
     setError('');
     try {
       const code = step === 'totp' ? totpCode.trim() : undefined;
-      const result = await loginAdmin(email, password, code || undefined, pendingForce);
+      const result = await loginAdmin(email, password, code || undefined, {
+        rememberDevice: step === 'totp' ? rememberDevice : false,
+      });
       if (result.totpRequired) {
         setStep('totp');
         setTotpCode('');
-        return;
-      }
-      if (result.requiresForce) {
-        setPendingForce(true);
-        setError('Already signed in elsewhere. Confirm to continue and kick the other session.');
         return;
       }
       nav('/admin');
@@ -117,6 +122,20 @@ export function AdminLoginPage() {
                     required
                   />
                 </div>
+                <label className="flex items-start gap-2 rounded-lg border border-border px-3 py-2 text-sm">
+                  <input
+                    type="checkbox"
+                    className="mt-0.5"
+                    checked={rememberDevice}
+                    onChange={(e) => setRememberDevice(e.target.checked)}
+                  />
+                  <span>
+                    <span className="font-medium text-foreground">Remember this device for 24 hours</span>
+                    <span className="mt-0.5 block text-muted-foreground">
+                      Skip authenticator codes on this browser until then. Other browsers still require 2FA.
+                    </span>
+                  </span>
+                </label>
               </>
             ) : null}
             {error ? (
@@ -126,15 +145,9 @@ export function AdminLoginPage() {
             ) : null}
             <Button className="w-full" disabled={loading} type="submit">
               {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
-              {pendingForce
-                ? 'Continue & kick other session'
-                : loading
-                  ? 'Signing in…'
-                  : step === 'totp'
-                    ? 'Verify & sign in'
-                    : 'Sign in'}
+              {loading ? 'Signing in…' : step === 'totp' ? 'Verify & sign in' : 'Sign in'}
             </Button>
-            {step === 'totp' && !pendingForce ? (
+            {step === 'totp' ? (
               <Button
                 type="button"
                 variant="ghost"
@@ -143,6 +156,7 @@ export function AdminLoginPage() {
                 onClick={() => {
                   setStep('credentials');
                   setTotpCode('');
+                  setRememberDevice(false);
                   setError('');
                 }}
               >

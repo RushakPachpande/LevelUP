@@ -136,11 +136,56 @@ model User {
   createdAt      DateTime  @default(now()) @map("created_at")
   updatedAt      DateTime  @updatedAt @map("updated_at")
 
-  school    School?    @relation(fields: [schoolId], references: [id])
-  auditLogs AuditLog[]
+  school          School?         @relation(fields: [schoolId], references: [id])
+  auditLogs       AuditLog[]
+  authSessions    AuthSession[]
+  trustedDevices  TrustedDevice[]
 
   @@index([schoolId])
   @@map("users")
+}
+
+model AuthSession {
+  id                String    @id @default(uuid())
+  userId            String?   @map("user_id")
+  studentId         String?   @map("student_id")
+  familyId          String    @map("family_id")
+  refreshTokenHash  String    @unique @map("refresh_token_hash")
+  replacedById      String?   @map("replaced_by_id")
+  expiresAt         DateTime  @map("expires_at")
+  revokedAt         DateTime? @map("revoked_at")
+  absoluteExpiresAt DateTime  @map("absolute_expires_at")
+  lastUsedAt        DateTime? @map("last_used_at")
+  ipAddress         String?   @map("ip_address")
+  userAgent         String?   @map("user_agent")
+  label             String?
+  createdAt         DateTime  @default(now()) @map("created_at")
+
+  user    User?    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  student Student? @relation(fields: [studentId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([studentId])
+  @@index([familyId])
+  @@map("auth_sessions")
+}
+
+model TrustedDevice {
+  id         String    @id @default(uuid())
+  userId     String    @map("user_id")
+  tokenHash  String    @unique @map("token_hash")
+  label      String
+  userAgent  String?   @map("user_agent")
+  ipAddress  String?   @map("ip_address")
+  expiresAt  DateTime  @map("expires_at")
+  lastUsedAt DateTime? @map("last_used_at")
+  revokedAt  DateTime? @map("revoked_at")
+  createdAt  DateTime  @default(now()) @map("created_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("trusted_devices")
 }
 
 model Student {
@@ -159,9 +204,10 @@ model Student {
   createdAt      DateTime                @default(now()) @map("created_at")
   updatedAt      DateTime                @updatedAt @map("updated_at")
 
-  school   School           @relation(fields: [schoolId], references: [id])
-  grade    Grade            @relation(fields: [gradeId], references: [id])
-  attempts SubjectAttempt[]
+  school       School           @relation(fields: [schoolId], references: [id])
+  grade        Grade            @relation(fields: [gradeId], references: [id])
+  attempts     SubjectAttempt[]
+  authSessions AuthSession[]
 
   @@unique([schoolId, registrationId])
   @@index([schoolId, gradeId])

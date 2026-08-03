@@ -68,13 +68,10 @@ export function StudentDashboardPage() {
 
   if (!user || user.role !== 'student') return <Navigate to="/login" replace />;
 
-  async function startOrResume(subjectId: string, attemptId?: string) {
-    if (attemptId) {
-      nav(`/student/assessment/${attemptId}`);
-      return;
-    }
+  async function startOrResume(subjectId: string, _attemptId?: string) {
     setStartingId(subjectId);
     try {
+      // Always hit /start so server can resume a paused in_progress attempt
       const res = await api<{ attemptId: string }>('/api/attempts/start', {
         method: 'POST',
         token,

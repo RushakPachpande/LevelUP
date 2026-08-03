@@ -10,6 +10,21 @@ import { validateBody } from '../../middleware/validate.js';
 import { AuthedRequest, requireAuth, requireAdmin } from '../../middleware/auth.js';
 import { createNotification } from '../../lib/notifications.js';
 import { getDefaultSchoolId } from '../../lib/default-school.js';
+import {
+  REFRESH_COOKIE,
+  TRUSTED_DEVICE_COOKIE,
+  clearRefreshCookie,
+  clearTrustedDeviceCookie,
+  createAuthSession,
+  createTrustedDevice,
+  findValidTrustedDevice,
+  revokeFamily,
+  revokeSessionById,
+  revokeStudentSessions,
+  rotateRefreshToken,
+  setRefreshCookie,
+  setTrustedDeviceCookie,
+} from '../../lib/auth-sessions.js';
 
 const studentLoginSchema = z.object({
   registrationId: z.string().min(1),
@@ -20,7 +35,7 @@ const adminLoginSchema = z.object({
   email: z.string().email(),
   password: z.string().min(1),
   totpCode: z.string().optional(),
-  force: z.boolean().optional().default(false),
+  rememberDevice: z.boolean().optional().default(false),
 });
 
 export const authRouter = Router();
@@ -66,8 +81,6 @@ authRouter.post('/student/login', validateBody(studentLoginSchema), async (req, 
       }
     }
 
-    // Active session = logged in recently with sessionVersion already issued
-    // We treat lastLoginAt within 8h + sessionVersion > 0 as potentially active
     const hasActiveSession =
       student.sessionVersion > 0 &&
       student.lastLoginAt &&
@@ -81,6 +94,8 @@ authRouter.post('/student/login', validateBody(studentLoginSchema), async (req, 
       });
     }
 
+    await revokeStudentSessions(student.id);
+
     const updated = await prisma.student.update({
       where: { id: student.id },
       data: {
@@ -90,13 +105,23 @@ authRouter.post('/student/login', validateBody(studentLoginSchema), async (req, 
       },
     });
 
+    const ua = req.get('user-agent');
+    const { session, rawRefresh } = await createAuthSession({
+      studentId: updated.id,
+      ipAddress: req.ip,
+      userAgent: ua,
+    });
+
     const token = signToken({
       sub: updated.id,
       role: 'student',
       schoolId: updated.schoolId,
+      sid: session.id,
       sessionVersion: updated.sessionVersion,
       typ: 'student',
     });
+
+    setRefreshCookie(res, rawRefresh);
 
     res.json({
       token,
@@ -116,52 +141,68 @@ authRouter.post('/student/login', validateBody(studentLoginSchema), async (req, 
 
 authRouter.post('/admin/login', validateBody(adminLoginSchema), async (req, res, next) => {
   try {
-    const { email, password, totpCode, force } = req.body as z.infer<typeof adminLoginSchema>;
+    const { email, password, totpCode, rememberDevice } = req.body as z.infer<typeof adminLoginSchema>;
     const user = await prisma.user.findUnique({ where: { email: email.toLowerCase() } });
     if (!user || !user.isActive) throw new AppError(401, 'Invalid credentials');
 
     const ok = await bcrypt.compare(password, user.passwordHash);
     if (!ok) throw new AppError(401, 'Invalid credentials');
 
+    let totpVerified = false;
     if (user.totpEnabled) {
-      if (!totpCode) {
-        return res.status(401).json({ error: 'TOTP required', code: 'TOTP_REQUIRED' });
+      const tdRaw = req.cookies?.[TRUSTED_DEVICE_COOKIE] as string | undefined;
+      const trusted = await findValidTrustedDevice(user.id, tdRaw);
+      if (trusted) {
+        await prisma.trustedDevice.update({
+          where: { id: trusted.id },
+          data: { lastUsedAt: new Date() },
+        });
+      } else {
+        if (!totpCode) {
+          return res.status(401).json({ error: 'TOTP required', code: 'TOTP_REQUIRED' });
+        }
+        const valid = authenticator.check(totpCode, user.totpSecret ?? '');
+        if (!valid) throw new AppError(401, 'Invalid authenticator code');
+        totpVerified = true;
       }
-      const valid = authenticator.check(totpCode, user.totpSecret ?? '');
-      if (!valid) throw new AppError(401, 'Invalid authenticator code');
     }
 
     const now = new Date();
-    const hasActiveSession =
-      user.sessionVersion > 0 &&
-      user.lastLoginAt &&
-      now.getTime() - user.lastLoginAt.getTime() < 8 * 60 * 60 * 1000;
-
-    if (hasActiveSession && !force) {
-      return res.status(409).json({
-        error: 'Already signed in on another device',
-        code: 'ACTIVE_SESSION',
-        requiresForce: true,
-      });
-    }
-
     const schoolId = user.schoolId ?? (await getDefaultSchoolId());
     if (!user.schoolId) {
       await prisma.user.update({ where: { id: user.id }, data: { schoolId } });
     }
 
-    const updated = await prisma.user.update({
+    await prisma.user.update({
       where: { id: user.id },
-      data: { sessionVersion: { increment: 1 }, lastLoginAt: now },
+      data: { lastLoginAt: now },
+    });
+
+    const ua = req.get('user-agent');
+    const { session, rawRefresh } = await createAuthSession({
+      userId: user.id,
+      ipAddress: req.ip,
+      userAgent: ua,
     });
 
     const token = signToken({
-      sub: updated.id,
+      sub: user.id,
       role: 'admin',
       schoolId,
-      sessionVersion: updated.sessionVersion,
+      sid: session.id,
       typ: 'admin',
     });
+
+    setRefreshCookie(res, rawRefresh);
+
+    if (rememberDevice && totpVerified) {
+      const { rawToken } = await createTrustedDevice({
+        userId: user.id,
+        ipAddress: req.ip,
+        userAgent: ua,
+      });
+      setTrustedDeviceCookie(res, rawToken);
+    }
 
     res.json({
       token,
@@ -180,8 +221,102 @@ authRouter.post('/admin/login', validateBody(adminLoginSchema), async (req, res,
   }
 });
 
+authRouter.post('/refresh', async (req, res, next) => {
+  try {
+    const raw = req.cookies?.[REFRESH_COOKIE] as string | undefined;
+    if (!raw) throw new AppError(401, 'Unauthorized', 'REFRESH_MISSING');
+
+    let rotated: Awaited<ReturnType<typeof rotateRefreshToken>>;
+    try {
+      rotated = await rotateRefreshToken(raw);
+    } catch (e) {
+      if (e instanceof Error && e.message === 'REUSE') {
+        clearRefreshCookie(res);
+        throw new AppError(401, 'Session compromised. Please sign in again.', 'REFRESH_REUSE');
+      }
+      throw e;
+    }
+
+    if (!rotated) {
+      clearRefreshCookie(res);
+      throw new AppError(401, 'Session expired. Please sign in again.', 'REFRESH_EXPIRED');
+    }
+
+    const { session, rawRefresh } = rotated;
+    setRefreshCookie(res, rawRefresh);
+
+    if (session.userId) {
+      const user = await prisma.user.findUnique({ where: { id: session.userId } });
+      if (!user || !user.isActive) {
+        await revokeFamily(session.familyId);
+        clearRefreshCookie(res);
+        throw new AppError(401, 'Unauthorized');
+      }
+      const schoolId = user.schoolId ?? (await getDefaultSchoolId());
+      const token = signToken({
+        sub: user.id,
+        role: 'admin',
+        schoolId,
+        sid: session.id,
+        typ: 'admin',
+      });
+      return res.json({
+        token,
+        user: {
+          id: user.id,
+          email: user.email,
+          name: user.name,
+          role: 'admin',
+          schoolId,
+          avatarUrl: user.avatarUrl,
+          totpEnabled: user.totpEnabled,
+        },
+      });
+    }
+
+    if (session.studentId) {
+      const student = await prisma.student.findUnique({
+        where: { id: session.studentId },
+        include: { grade: true, school: true },
+      });
+      if (!student || !student.isActive) {
+        await revokeFamily(session.familyId);
+        clearRefreshCookie(res);
+        throw new AppError(401, 'Unauthorized');
+      }
+      const token = signToken({
+        sub: student.id,
+        role: 'student',
+        schoolId: student.schoolId,
+        sid: session.id,
+        sessionVersion: student.sessionVersion,
+        typ: 'student',
+      });
+      return res.json({
+        token,
+        user: {
+          id: student.id,
+          name: student.name,
+          registrationId: student.registrationId,
+          grade: student.grade,
+          school: { id: student.school.id, name: student.school.name },
+          role: 'student',
+        },
+      });
+    }
+
+    clearRefreshCookie(res);
+    throw new AppError(401, 'Unauthorized');
+  } catch (err) {
+    next(err);
+  }
+});
+
 authRouter.post('/logout', requireAuth, async (req: AuthedRequest, res, next) => {
   try {
+    if (req.auth!.sid) {
+      await revokeSessionById(req.auth!.sid);
+    }
     if (req.auth!.typ === 'student') {
       await prisma.student.update({
         where: { id: req.auth!.sub },
@@ -190,9 +325,11 @@ authRouter.post('/logout', requireAuth, async (req: AuthedRequest, res, next) =>
     } else {
       await prisma.user.update({
         where: { id: req.auth!.sub },
-        data: { sessionVersion: { increment: 1 }, lastLoginAt: null },
+        data: { lastLoginAt: null },
       });
     }
+    clearRefreshCookie(res);
+    // Trusted device cookie intentionally kept so MFA can be skipped within 24h
     res.json({ ok: true });
   } catch (err) {
     next(err);
@@ -237,6 +374,146 @@ authRouter.get('/me', requireAuth, async (req: AuthedRequest, res, next) => {
   }
 });
 
+authRouter.get('/sessions', requireAuth, requireAdmin, async (req: AuthedRequest, res, next) => {
+  try {
+    const currentRow = await prisma.authSession.findUnique({ where: { id: req.auth!.sid } });
+    const currentFamilyId = currentRow?.familyId;
+    const sessions = await prisma.authSession.findMany({
+      where: {
+        userId: req.auth!.sub,
+        revokedAt: null,
+        absoluteExpiresAt: { gt: new Date() },
+        replacedById: null,
+      },
+      orderBy: { lastUsedAt: 'desc' },
+      select: {
+        id: true,
+        familyId: true,
+        label: true,
+        ipAddress: true,
+        userAgent: true,
+        lastUsedAt: true,
+        createdAt: true,
+        absoluteExpiresAt: true,
+      },
+    });
+    res.json({
+      sessions: sessions.map(({ familyId, ...s }) => ({
+        ...s,
+        current: Boolean(currentFamilyId && familyId === currentFamilyId),
+      })),
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+authRouter.delete('/sessions/:id', requireAuth, requireAdmin, async (req: AuthedRequest, res, next) => {
+  try {
+    const session = await prisma.authSession.findFirst({
+      where: { id: req.params.id, userId: req.auth!.sub },
+    });
+    if (!session) throw new AppError(404, 'Session not found');
+    await revokeSessionById(session.id);
+    if (session.id === req.auth!.sid) {
+      clearRefreshCookie(res);
+    }
+    res.json({ ok: true });
+  } catch (err) {
+    next(err);
+  }
+});
+
+authRouter.delete('/sessions', requireAuth, requireAdmin, async (req: AuthedRequest, res, next) => {
+  try {
+    await prisma.authSession.updateMany({
+      where: {
+        userId: req.auth!.sub,
+        revokedAt: null,
+        id: { not: req.auth!.sid },
+      },
+      data: { revokedAt: new Date() },
+    });
+    res.json({ ok: true });
+  } catch (err) {
+    next(err);
+  }
+});
+
+authRouter.get('/trusted-devices', requireAuth, requireAdmin, async (req: AuthedRequest, res, next) => {
+  try {
+    const devices = await prisma.trustedDevice.findMany({
+      where: {
+        userId: req.auth!.sub,
+        revokedAt: null,
+        expiresAt: { gt: new Date() },
+      },
+      orderBy: { lastUsedAt: 'desc' },
+      select: {
+        id: true,
+        label: true,
+        ipAddress: true,
+        userAgent: true,
+        expiresAt: true,
+        lastUsedAt: true,
+        createdAt: true,
+      },
+    });
+    const currentHash = req.cookies?.[TRUSTED_DEVICE_COOKIE]
+      ? (await findValidTrustedDevice(req.auth!.sub, req.cookies[TRUSTED_DEVICE_COOKIE] as string))?.id
+      : null;
+    res.json({
+      devices: devices.map((d) => ({
+        ...d,
+        current: d.id === currentHash,
+      })),
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+authRouter.delete(
+  '/trusted-devices/:id',
+  requireAuth,
+  requireAdmin,
+  async (req: AuthedRequest, res, next) => {
+    try {
+      const device = await prisma.trustedDevice.findFirst({
+        where: { id: req.params.id, userId: req.auth!.sub },
+      });
+      if (!device) throw new AppError(404, 'Trusted device not found');
+      await prisma.trustedDevice.update({
+        where: { id: device.id },
+        data: { revokedAt: new Date() },
+      });
+      const current = await findValidTrustedDevice(
+        req.auth!.sub,
+        req.cookies?.[TRUSTED_DEVICE_COOKIE] as string | undefined,
+      );
+      if (current?.id === device.id) {
+        clearTrustedDeviceCookie(res);
+      }
+      res.json({ ok: true });
+    } catch (err) {
+      next(err);
+    }
+  },
+);
+
+authRouter.delete('/trusted-devices', requireAuth, requireAdmin, async (req: AuthedRequest, res, next) => {
+  try {
+    await prisma.trustedDevice.updateMany({
+      where: { userId: req.auth!.sub, revokedAt: null },
+      data: { revokedAt: new Date() },
+    });
+    clearTrustedDeviceCookie(res);
+    res.json({ ok: true });
+  } catch (err) {
+    next(err);
+  }
+});
+
 const totpSetupSchema = z.object({
   /** Required when MFA is already enabled — proves possession of current authenticator before rotation. */
   password: z.string().optional(),
@@ -253,7 +530,6 @@ authRouter.post(
       const user = await prisma.user.findUnique({ where: { id: req.auth!.sub } });
       if (!user) throw new AppError(401, 'Unauthorized');
 
-      // Never overwrite an active secret until the new one is verified.
       if (user.totpEnabled && user.totpSecret) {
         const { password, code } = req.body as z.infer<typeof totpSetupSchema>;
         if (!password || !code) {
@@ -273,7 +549,6 @@ authRouter.post(
       const pending = authenticator.generateSecret();
       await prisma.user.update({
         where: { id: user.id },
-        // Keep totpSecret + totpEnabled intact until /enable succeeds.
         data: { totpPendingSecret: pending },
       });
       const otpauth = authenticator.keyuri(user.email, 'LevelUp', pending);
@@ -363,10 +638,14 @@ authRouter.post(
         where: { id: user.id },
         data: { totpEnabled: false, totpSecret: null, totpPendingSecret: null },
       });
+      await prisma.trustedDevice.updateMany({
+        where: { userId: user.id, revokedAt: null },
+        data: { revokedAt: new Date() },
+      });
+      clearTrustedDeviceCookie(res);
       res.json({ ok: true, totpEnabled: false });
     } catch (err) {
       next(err);
     }
   },
 );
-
