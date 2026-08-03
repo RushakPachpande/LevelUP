@@ -1,13 +1,135 @@
+import { useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { API_URL, api } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
+import { Badge } from '@/components/ui/badge';
+import { cn } from '@/lib/utils';
+
+type ReportType = 'students' | 'grade' | 'assessment' | 'subject' | 'question';
+
+const TABS: { id: ReportType; label: string }[] = [
+  { id: 'students', label: 'Students' },
+  { id: 'grade', label: 'Grade' },
+  { id: 'assessment', label: 'Assessment' },
+  { id: 'subject', label: 'Subject' },
+  { id: 'question', label: 'Question' },
+];
+
+type Filters = {
+  grades: { id: string; label: string }[];
+  assessments: { id: string; name: string; gradeId: string }[];
+  subjects: { id: string; name: string }[];
+};
+
+type ListResponse = {
+  type: ReportType;
+  rows: Record<string, unknown>[];
+  total: number;
+  page: number;
+  limit: number;
+  summary?: Record<string, unknown>;
+  grade?: { label: string };
+  assessment?: { name: string; passingScore?: number };
+  subject?: { name: string };
+};
+
+type StudentDetail = {
+  student: {
+    id: string;
+    name: string;
+    registrationId: string;
+    email?: string | null;
+    grade: { label: string };
+    status: string;
+  };
+  assessmentSummaries: {
+    assessmentId: string;
+    name: string;
+    overallPct: number | null;
+    result: string | null;
+    subjectsCompleted: number;
+    passingScore: number;
+  }[];
+  attempts: {
+    id: string;
+    subject: { name: string };
+    assessment: { name: string };
+    status: string;
+    score: number | null;
+    maxScore: number | null;
+    pct: number | null;
+    result: string | null;
+    durationMinutes: number | null;
+    autoSubmitted: boolean;
+    responses: {
+      id: string;
+      questionText: string;
+      answer: unknown;
+      isCorrect: boolean | null;
+      timeSpentMs: number;
+      needsReview: boolean;
+    }[];
+  }[];
+};
+
+function resultTone(result: string | null | undefined): 'success' | 'danger' | 'default' {
+  if (result === 'pass') return 'success';
+  if (result === 'fail') return 'danger';
+  return 'default';
+}
 
 export function ReportsPage() {
   const { token } = useAuth();
   const qc = useQueryClient();
+  const [type, setType] = useState<ReportType>('students');
+  const [gradeId, setGradeId] = useState('');
+  const [assessmentId, setAssessmentId] = useState('');
+  const [subjectId, setSubjectId] = useState('');
+  const [q, setQ] = useState('');
+  const [page, setPage] = useState(1);
+  const [selectedStudentId, setSelectedStudentId] = useState<string | null>(null);
+
+  const filters = useQuery({
+    queryKey: ['report-filters', assessmentId],
+    queryFn: () =>
+      api<Filters>(
+        `/api/reports/filters${assessmentId ? `?assessmentId=${assessmentId}` : ''}`,
+        { token },
+      ),
+  });
+
+  const listEnabled = useMemo(() => {
+    if (type === 'grade') return !!gradeId;
+    if (type === 'assessment') return !!assessmentId;
+    if (type === 'subject') return !!assessmentId && !!subjectId;
+    return true;
+  }, [type, gradeId, assessmentId, subjectId]);
+
+  const listQuery = useQuery({
+    queryKey: ['report-list', type, gradeId, assessmentId, subjectId, q, page],
+    enabled: listEnabled,
+    queryFn: () => {
+      const params = new URLSearchParams({
+        type,
+        page: String(page),
+        limit: '20',
+      });
+      if (q) params.set('q', q);
+      if (gradeId) params.set('gradeId', gradeId);
+      if (assessmentId) params.set('assessmentId', assessmentId);
+      if (subjectId) params.set('subjectId', subjectId);
+      return api<ListResponse>(`/api/reports/list?${params}`, { token });
+    },
+  });
+
+  const detail = useQuery({
+    queryKey: ['report-student', selectedStudentId],
+    enabled: !!selectedStudentId,
+    queryFn: () => api<StudentDetail>(`/api/reports/student/${selectedStudentId}`, { token }),
+  });
 
   const review = useQuery({
     queryKey: ['review-queue'],
@@ -31,11 +153,18 @@ export function ReportsPage() {
         token,
         body: JSON.stringify({ manualScore }),
       }),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ['review-queue'] }),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['review-queue'] });
+      qc.invalidateQueries({ queryKey: ['report-list'] });
+    },
   });
 
   async function download(format: 'csv' | 'xlsx') {
-    const res = await fetch(`${API_URL}/api/reports/export?format=${format}`, {
+    const params = new URLSearchParams({ format });
+    if (assessmentId) params.set('assessmentId', assessmentId);
+    if (gradeId) params.set('gradeId', gradeId);
+    if (subjectId) params.set('subjectId', subjectId);
+    const res = await fetch(`${API_URL}/api/reports/export?${params}`, {
       headers: { Authorization: `Bearer ${token}` },
     });
     const blob = await res.blob();
@@ -46,6 +175,14 @@ export function ReportsPage() {
     a.click();
     URL.revokeObjectURL(url);
   }
+
+  function changeTab(next: ReportType) {
+    setType(next);
+    setPage(1);
+    setSelectedStudentId(null);
+  }
+
+  const totalPages = listQuery.data ? Math.max(1, Math.ceil(listQuery.data.total / listQuery.data.limit)) : 1;
 
   return (
     <div className="space-y-6">
@@ -60,6 +197,207 @@ export function ReportsPage() {
           </Button>
         </div>
       </div>
+
+      <Card>
+        <div className="flex flex-wrap gap-2">
+          {TABS.map((t) => (
+            <button
+              key={t.id}
+              type="button"
+              onClick={() => changeTab(t.id)}
+              className={cn(
+                'rounded-lg px-3 py-2 text-sm',
+                type === t.id ? 'bg-brand-600 text-white' : 'bg-black/5 hover:bg-brand-50',
+              )}
+            >
+              {t.label}
+            </button>
+          ))}
+        </div>
+
+        <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          {(type === 'students' || type === 'grade' || type === 'question') && (
+            <select
+              className="rounded-lg border border-black/10 px-3 py-2 text-sm"
+              value={gradeId}
+              onChange={(e) => {
+                setGradeId(e.target.value);
+                setPage(1);
+              }}
+            >
+              <option value="">{type === 'grade' ? 'Select grade…' : 'All grades'}</option>
+              {(filters.data?.grades ?? []).map((g) => (
+                <option key={g.id} value={g.id}>
+                  {g.label}
+                </option>
+              ))}
+            </select>
+          )}
+
+          {(type === 'assessment' || type === 'subject' || type === 'question') && (
+            <select
+              className="rounded-lg border border-black/10 px-3 py-2 text-sm"
+              value={assessmentId}
+              onChange={(e) => {
+                setAssessmentId(e.target.value);
+                setSubjectId('');
+                setPage(1);
+              }}
+            >
+              <option value="">
+                {type === 'assessment' || type === 'subject' ? 'Select assessment…' : 'All assessments'}
+              </option>
+              {(filters.data?.assessments ?? []).map((a) => (
+                <option key={a.id} value={a.id}>
+                  {a.name}
+                </option>
+              ))}
+            </select>
+          )}
+
+          {(type === 'subject' || type === 'question') && (
+            <select
+              className="rounded-lg border border-black/10 px-3 py-2 text-sm"
+              value={subjectId}
+              onChange={(e) => {
+                setSubjectId(e.target.value);
+                setPage(1);
+              }}
+            >
+              <option value="">{type === 'subject' ? 'Select subject…' : 'All subjects'}</option>
+              {(filters.data?.subjects ?? []).map((s) => (
+                <option key={s.id} value={s.id}>
+                  {s.name}
+                </option>
+              ))}
+            </select>
+          )}
+
+          <Input
+            placeholder="Search…"
+            value={q}
+            onChange={(e) => {
+              setQ(e.target.value);
+              setPage(1);
+            }}
+          />
+        </div>
+
+        {!listEnabled ? (
+          <p className="mt-4 text-sm text-muted">Select the required filters to load this report.</p>
+        ) : listQuery.isLoading ? (
+          <p className="mt-4 text-sm text-muted">Loading…</p>
+        ) : listQuery.error ? (
+          <p className="mt-4 text-sm text-danger">Failed to load report.</p>
+        ) : (
+          <div className="mt-4 overflow-x-auto">
+            {listQuery.data?.summary ? (
+              <p className="mb-3 text-sm text-muted">
+                {listQuery.data.grade?.label ? `${listQuery.data.grade.label} · ` : ''}
+                {listQuery.data.assessment?.name ? `${listQuery.data.assessment.name} · ` : ''}
+                {listQuery.data.subject?.name ? `${listQuery.data.subject.name} · ` : ''}
+                {listQuery.data.total} row(s)
+              </p>
+            ) : (
+              <p className="mb-3 text-sm text-muted">{listQuery.data?.total ?? 0} row(s)</p>
+            )}
+            <ReportTable
+              type={type}
+              rows={listQuery.data?.rows ?? []}
+              onSelectStudent={(id) => setSelectedStudentId(id)}
+            />
+            <div className="mt-4 flex items-center justify-between gap-2">
+              <Button
+                variant="secondary"
+                size="sm"
+                disabled={page <= 1}
+                onClick={() => setPage((p) => Math.max(1, p - 1))}
+              >
+                Previous
+              </Button>
+              <span className="text-sm text-muted">
+                Page {page} / {totalPages}
+              </span>
+              <Button
+                variant="secondary"
+                size="sm"
+                disabled={page >= totalPages}
+                onClick={() => setPage((p) => p + 1)}
+              >
+                Next
+              </Button>
+            </div>
+          </div>
+        )}
+      </Card>
+
+      {selectedStudentId && detail.data ? (
+        <Card>
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div>
+              <h3 className="font-semibold">{detail.data.student.name}</h3>
+              <p className="text-sm text-muted">
+                {detail.data.student.registrationId} · {detail.data.student.grade.label} ·{' '}
+                {detail.data.student.status}
+              </p>
+            </div>
+            <Button variant="ghost" size="sm" onClick={() => setSelectedStudentId(null)}>
+              Close
+            </Button>
+          </div>
+
+          <div className="mt-4 space-y-2">
+            {detail.data.assessmentSummaries.map((s) => (
+              <div key={s.assessmentId} className="flex flex-wrap items-center gap-2 text-sm">
+                <span className="font-medium">{s.name}</span>
+                <Badge tone={resultTone(s.result)}>{s.result ?? 'n/a'}</Badge>
+                <span className="text-muted">
+                  {s.overallPct ?? '—'}% · {s.subjectsCompleted} subjects · pass ≥ {s.passingScore}%
+                </span>
+              </div>
+            ))}
+          </div>
+
+          <div className="mt-4 space-y-4">
+            {detail.data.attempts.map((a) => (
+              <div key={a.id} className="rounded-lg border border-black/5 p-3">
+                <div className="flex flex-wrap items-center gap-2">
+                  <h4 className="font-medium">
+                    {a.assessment.name} · {a.subject.name}
+                  </h4>
+                  <Badge tone={resultTone(a.result)}>{a.result ?? a.status}</Badge>
+                  <span className="text-sm text-muted">
+                    {a.score ?? '—'}/{a.maxScore ?? '—'} ({a.pct ?? '—'}%)
+                    {a.durationMinutes != null ? ` · ${a.durationMinutes} min` : ''}
+                    {a.autoSubmitted ? ' · auto' : ''}
+                  </span>
+                </div>
+                <ul className="mt-3 space-y-2 text-sm">
+                  {a.responses.map((r) => (
+                    <li key={r.id} className="border-t border-black/5 pt-2">
+                      <p className="font-medium">{r.questionText}</p>
+                      <p>
+                        Answer: {JSON.stringify(r.answer)}{' '}
+                        {r.isCorrect == null ? (
+                          <Badge>{r.needsReview ? 'review' : 'n/a'}</Badge>
+                        ) : (
+                          <Badge tone={r.isCorrect ? 'success' : 'danger'}>
+                            {r.isCorrect ? 'correct' : 'wrong'}
+                          </Badge>
+                        )}
+                        <span className="ml-2 text-muted">{r.timeSpentMs} ms</span>
+                      </p>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ))}
+            {!detail.data.attempts.length ? (
+              <p className="text-sm text-muted">No attempts yet.</p>
+            ) : null}
+          </div>
+        </Card>
+      ) : null}
 
       <Card>
         <h3 className="font-semibold">Subjective review queue</h3>
@@ -104,5 +442,127 @@ export function ReportsPage() {
         </div>
       </Card>
     </div>
+  );
+}
+
+function ReportTable({
+  type,
+  rows,
+  onSelectStudent,
+}: {
+  type: ReportType;
+  rows: Record<string, unknown>[];
+  onSelectStudent: (id: string) => void;
+}) {
+  if (!rows.length) {
+    return <p className="text-sm text-muted">No rows.</p>;
+  }
+
+  if (type === 'question') {
+    return (
+      <table className="w-full text-left text-sm">
+        <thead>
+          <tr className="border-b border-black/5 text-muted">
+            <th className="py-2">Question</th>
+            <th>Subject</th>
+            <th>Attempts</th>
+            <th>Accuracy</th>
+            <th>Avg time</th>
+            <th>Review</th>
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((r) => (
+            <tr key={String(r.id)} className="border-b border-black/5">
+              <td className="max-w-xs truncate py-2" title={String(r.text ?? '')}>
+                {String(r.text ?? '')}
+              </td>
+              <td>{(r.subject as { name?: string })?.name}</td>
+              <td>{String(r.attempts ?? 0)}</td>
+              <td>{r.accuracyPct != null ? `${r.accuracyPct}%` : '—'}</td>
+              <td>{r.avgTimeMs != null ? `${r.avgTimeMs} ms` : '—'}</td>
+              <td>{String(r.needsReviewCount ?? 0)}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    );
+  }
+
+  if (type === 'subject') {
+    return (
+      <table className="w-full text-left text-sm">
+        <thead>
+          <tr className="border-b border-black/5 text-muted">
+            <th className="py-2">Student</th>
+            <th>Reg ID</th>
+            <th>Score</th>
+            <th>Result</th>
+            <th>Time</th>
+            <th>Status</th>
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((r) => (
+            <tr
+              key={String(r.attemptId)}
+              className="cursor-pointer border-b border-black/5 hover:bg-brand-50"
+              onClick={() => onSelectStudent(String(r.studentId))}
+            >
+              <td className="py-2">{String(r.name)}</td>
+              <td>{String(r.registrationId)}</td>
+              <td>
+                {String(r.score ?? '—')}/{String(r.maxScore ?? '—')} ({String(r.pct ?? '—')}%)
+              </td>
+              <td>
+                <Badge tone={resultTone(r.result as string | null)}>{String(r.result ?? '—')}</Badge>
+              </td>
+              <td>{r.durationMinutes != null ? `${String(r.durationMinutes)} min` : '—'}</td>
+              <td>
+                {String(r.status)}
+                {r.autoSubmitted ? ' (auto)' : ''}
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    );
+  }
+
+  // students | grade | assessment
+  return (
+    <table className="w-full text-left text-sm">
+      <thead>
+        <tr className="border-b border-black/5 text-muted">
+          <th className="py-2">Student</th>
+          <th>Reg ID</th>
+          <th>Subjects</th>
+          <th>Overall</th>
+          <th>Result</th>
+          <th>Status</th>
+        </tr>
+      </thead>
+      <tbody>
+        {rows.map((r) => (
+          <tr
+            key={String(r.id)}
+            className="cursor-pointer border-b border-black/5 hover:bg-brand-50"
+            onClick={() => onSelectStudent(String(r.id))}
+          >
+            <td className="py-2">{String(r.name)}</td>
+            <td>{String(r.registrationId)}</td>
+            <td>
+              {String(r.subjectsCompleted ?? 0)}
+              {r.totalSubjects != null ? ` / ${String(r.totalSubjects)}` : ''}
+            </td>
+            <td>{r.overallPct != null ? `${String(r.overallPct)}%` : '—'}</td>
+            <td>
+              <Badge tone={resultTone(r.result as string | null)}>{String(r.result ?? '—')}</Badge>
+            </td>
+            <td>{String(r.status ?? '—')}</td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
   );
 }

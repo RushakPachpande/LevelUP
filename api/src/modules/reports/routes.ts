@@ -6,6 +6,13 @@ import { prisma } from '../../lib/prisma.js';
 import { AppError } from '../../lib/errors.js';
 import { validateBody } from '../../middleware/validate.js';
 import { AuthedRequest, requireAuth, requireAdmin } from '../../middleware/auth.js';
+import {
+  buildExportRows,
+  getFilters,
+  getStudentReport,
+  listReports,
+  type ReportListType,
+} from './service.js';
 
 export const reportsRouter = Router();
 reportsRouter.use(requireAuth, requireAdmin);
@@ -67,24 +74,41 @@ reportsRouter.get('/dashboard', async (req: AuthedRequest, res, next) => {
   }
 });
 
+reportsRouter.get('/filters', async (req: AuthedRequest, res, next) => {
+  try {
+    const assessmentId = req.query.assessmentId ? String(req.query.assessmentId) : undefined;
+    const data = await getFilters(req.auth!.schoolId!, assessmentId);
+    res.json(data);
+  } catch (err) {
+    next(err);
+  }
+});
+
+reportsRouter.get('/list', async (req: AuthedRequest, res, next) => {
+  try {
+    const type = String(req.query.type ?? '') as ReportListType;
+    const valid: ReportListType[] = ['students', 'grade', 'assessment', 'subject', 'question'];
+    if (!valid.includes(type)) throw new AppError(400, 'type must be students|grade|assessment|subject|question');
+
+    const result = await listReports(req.auth!.schoolId!, {
+      type,
+      gradeId: req.query.gradeId ? String(req.query.gradeId) : undefined,
+      assessmentId: req.query.assessmentId ? String(req.query.assessmentId) : undefined,
+      subjectId: req.query.subjectId ? String(req.query.subjectId) : undefined,
+      q: req.query.q ? String(req.query.q) : undefined,
+      page: req.query.page ? Number(req.query.page) : 1,
+      limit: req.query.limit ? Number(req.query.limit) : 20,
+    });
+    res.json(result);
+  } catch (err) {
+    next(err);
+  }
+});
+
 reportsRouter.get('/student/:studentId', async (req: AuthedRequest, res, next) => {
   try {
-    const schoolId = req.auth!.schoolId!;
-    const student = await prisma.student.findFirst({
-      where: { id: req.params.studentId, schoolId },
-      include: { grade: true },
-    });
-    if (!student) throw new AppError(404, 'Student not found');
-    const attempts = await prisma.subjectAttempt.findMany({
-      where: { studentId: student.id },
-      include: {
-        subject: true,
-        assessment: true,
-        responses: { include: { question: true } },
-      },
-      orderBy: { startedAt: 'asc' },
-    });
-    res.json({ student, attempts });
+    const report = await getStudentReport(req.auth!.schoolId!, req.params.studentId);
+    res.json(report);
   } catch (err) {
     next(err);
   }
@@ -94,47 +118,11 @@ reportsRouter.get('/export', async (req: AuthedRequest, res, next) => {
   try {
     const schoolId = req.auth!.schoolId!;
     const format = String(req.query.format ?? 'csv');
-    const assessmentId = req.query.assessmentId ? String(req.query.assessmentId) : undefined;
-
-    const attempts = await prisma.subjectAttempt.findMany({
-      where: {
-        schoolId,
-        ...(assessmentId ? { assessmentId } : {}),
-        status: { in: ['submitted', 'auto_submitted'] },
-      },
-      include: {
-        student: { include: { grade: true } },
-        subject: true,
-        assessment: true,
-        responses: { include: { question: true } },
-      },
+    const rows = await buildExportRows(schoolId, {
+      assessmentId: req.query.assessmentId ? String(req.query.assessmentId) : undefined,
+      gradeId: req.query.gradeId ? String(req.query.gradeId) : undefined,
+      subjectId: req.query.subjectId ? String(req.query.subjectId) : undefined,
     });
-
-    const rows: Record<string, unknown>[] = [];
-    for (const a of attempts) {
-      for (const r of a.responses) {
-        rows.push({
-          registrationId: a.student.registrationId,
-          studentName: a.student.name,
-          email: a.student.email,
-          phone: a.student.phone,
-          grade: a.student.grade.label,
-          assessment: a.assessment.name,
-          subject: a.subject.name,
-          questionId: r.questionId,
-          questionType: r.question.type,
-          selectedAnswer: JSON.stringify(r.answer),
-          correctAnswer: JSON.stringify(r.question.correctAnswer),
-          isCorrect: r.isCorrect,
-          timeSpentMs: r.timeSpentMs,
-          subjectStart: a.startedAt.toISOString(),
-          subjectEnd: a.submittedAt?.toISOString() ?? '',
-          autoSubmitted: a.autoSubmitted,
-          score: a.score,
-          maxScore: a.maxScore,
-        });
-      }
-    }
 
     if (format === 'xlsx') {
       const wb = new ExcelJS.Workbook();
@@ -201,12 +189,9 @@ reportsRouter.post(
         },
       });
 
-      // recompute attempt score
       const responses = await prisma.attemptResponse.findMany({ where: { attemptId: response.attemptId } });
       const score = responses.reduce((sum, r) => {
-        if (r.id === updated.id) {
-          return sum + (updated.manualScore ?? 0);
-        }
+        if (r.id === updated.id) return sum + (updated.manualScore ?? 0);
         if (r.manualScore != null) return sum + r.manualScore;
         if (r.aiScore != null) return sum + r.aiScore;
         if (r.isCorrect) return sum + 1;
