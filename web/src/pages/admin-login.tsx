@@ -1,10 +1,12 @@
 import { useState, type FormEvent } from 'react';
 import { Link, Navigate, useNavigate } from 'react-router-dom';
+import { Loader2 } from 'lucide-react';
 import { useAuth } from '@/lib/auth';
 import { ApiError } from '@/lib/api';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { Card } from '@/components/ui/card';
+import { Label } from '@/components/ui/label';
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 
 export function AdminLoginPage() {
   const { user, loginAdmin } = useAuth();
@@ -45,35 +47,52 @@ export function AdminLoginPage() {
   }
 
   return (
-    <div className="mx-auto flex min-h-svh max-w-lg flex-col justify-center px-4 py-10">
-      <div className="mb-8 text-center">
-        <p className="font-display text-sm uppercase tracking-[0.2em] text-brand-600">LevelUp</p>
-        <h1 className="mt-2 font-display text-4xl font-semibold">Admin login</h1>
+    <div className="mx-auto flex min-h-svh max-w-md flex-col justify-center px-4 py-10">
+      <div className="mb-6 text-center">
+        <p className="text-xs font-semibold uppercase tracking-[0.2em] text-primary">LevelUp</p>
+        <h1 className="mt-2 font-display text-3xl font-semibold">Admin sign in</h1>
+        <p className="mt-1 text-sm text-muted-foreground">Manage students, questions, and assessments.</p>
       </div>
       <Card>
-        <form className="space-y-4" onSubmit={submit}>
-          <label className="block text-sm">
-            <span className="mb-1 block text-muted">Email</span>
-            <Input type="email" value={email} onChange={(e) => setEmail(e.target.value)} required />
-          </label>
-          <label className="block text-sm">
-            <span className="mb-1 block text-muted">Password</span>
-            <Input type="password" value={password} onChange={(e) => setPassword(e.target.value)} required />
-          </label>
-          {needTotp ? (
-            <label className="block text-sm">
-              <span className="mb-1 block text-muted">Authenticator code</span>
-              <Input value={totpCode} onChange={(e) => setTotpCode(e.target.value)} placeholder="123456" />
-            </label>
-          ) : null}
-          {error ? <p className="text-sm text-danger">{error}</p> : null}
-          <Button className="w-full" disabled={loading} type="submit">
-            {pendingForce ? 'Continue & kick other session' : loading ? 'Signing in…' : 'Sign in'}
-          </Button>
-        </form>
-        <p className="mt-4 text-center text-sm text-muted">
-          Student? <Link className="text-brand-700 underline" to="/login">Registration ID login</Link>
-        </p>
+        <CardHeader>
+          <CardTitle>Welcome back</CardTitle>
+          <CardDescription>Use your admin email and password.</CardDescription>
+        </CardHeader>
+        <CardContent>
+          <form className="space-y-4" onSubmit={submit}>
+            <div className="space-y-2">
+              <Label htmlFor="email">Email</Label>
+              <Input id="email" type="email" value={email} onChange={(e) => setEmail(e.target.value)} required />
+            </div>
+            <div className="space-y-2">
+              <Label htmlFor="password">Password</Label>
+              <Input
+                id="password"
+                type="password"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                required
+              />
+            </div>
+            {needTotp ? (
+              <div className="space-y-2">
+                <Label htmlFor="totp">Authenticator code</Label>
+                <Input id="totp" value={totpCode} onChange={(e) => setTotpCode(e.target.value)} placeholder="123456" />
+              </div>
+            ) : null}
+            {error ? <p className="text-sm text-destructive">{error}</p> : null}
+            <Button className="w-full" disabled={loading} type="submit">
+              {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
+              {pendingForce ? 'Continue & kick other session' : loading ? 'Signing in…' : 'Sign in'}
+            </Button>
+          </form>
+          <p className="mt-4 text-center text-sm text-muted-foreground">
+            Student?{' '}
+            <Link className="font-medium text-primary underline-offset-4 hover:underline" to="/login">
+              Registration ID login
+            </Link>
+          </p>
+        </CardContent>
       </Card>
     </div>
   );

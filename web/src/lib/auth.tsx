@@ -2,11 +2,14 @@ import {
   createContext,
   useCallback,
   useContext,
+  useEffect,
   useMemo,
+  useRef,
   useState,
   type ReactNode,
 } from 'react';
-import { api, ApiError } from './api';
+import { toast } from 'sonner';
+import { api, ApiError, setAuthFailureHandler } from './api';
 
 type AuthUser = {
   id: string;
@@ -45,8 +48,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const initial = load();
   const [token, setToken] = useState<string | null>(initial?.token ?? null);
   const [user, setUser] = useState<AuthUser | null>(initial?.user ?? null);
+  const kickedRef = useRef(false);
 
   const setSession = useCallback((nextToken: string, nextUser: AuthUser) => {
+    kickedRef.current = false;
     setToken(nextToken);
     setUser(nextUser);
     localStorage.setItem(STORAGE_KEY, JSON.stringify({ token: nextToken, user: nextUser }));
@@ -57,6 +62,20 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setUser(null);
     localStorage.removeItem(STORAGE_KEY);
   }, []);
+
+  useEffect(() => {
+    setAuthFailureHandler((err) => {
+      if (kickedRef.current) return;
+      kickedRef.current = true;
+      logout();
+      toast.error(
+        err.code === 'SESSION_KICKED'
+          ? 'Signed out — this account was used on another device.'
+          : err.message || 'Session expired. Please sign in again.',
+      );
+    });
+    return () => setAuthFailureHandler(null);
+  }, [logout]);
 
   const loginStudent = useCallback(
     async (registrationId: string, force = false) => {

@@ -13,6 +13,20 @@ export class ApiError extends Error {
   }
 }
 
+type AuthFailureHandler = (err: ApiError) => void;
+let authFailureHandler: AuthFailureHandler | null = null;
+
+/** Called when an authenticated request gets 401 (e.g. session kicked). */
+export function setAuthFailureHandler(handler: AuthFailureHandler | null) {
+  authFailureHandler = handler;
+}
+
+function notifyAuthFailure(err: ApiError, hadToken: boolean) {
+  if (hadToken && err.status === 401 && authFailureHandler) {
+    authFailureHandler(err);
+  }
+}
+
 export async function api<T>(
   path: string,
   options: RequestInit & { token?: string | null } = {},
@@ -31,13 +45,17 @@ export async function api<T>(
   if (contentType.includes('application/json')) {
     const data = await res.json();
     if (!res.ok) {
-      throw new ApiError(res.status, data.error || 'Request failed', data.code, data);
+      const err = new ApiError(res.status, data.error || 'Request failed', data.code, data);
+      notifyAuthFailure(err, !!token);
+      throw err;
     }
     return data as T;
   }
 
   if (!res.ok) {
-    throw new ApiError(res.status, 'Request failed');
+    const err = new ApiError(res.status, 'Request failed');
+    notifyAuthFailure(err, !!token);
+    throw err;
   }
   return (await res.blob()) as T;
 }

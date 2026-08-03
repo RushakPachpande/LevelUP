@@ -1,11 +1,16 @@
 import { useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { Download, Loader2 } from 'lucide-react';
+import { toast } from 'sonner';
 import { API_URL, api } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
+import { useDebounce } from '@/hooks/use-debounce';
+import { PageHeader } from '@/components/admin/page-header';
 import { Button } from '@/components/ui/button';
-import { Card } from '@/components/ui/card';
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Badge } from '@/components/ui/badge';
+import { Skeleton } from '@/components/ui/skeleton';
 import { cn } from '@/lib/utils';
 
 type ReportType = 'students' | 'grade' | 'assessment' | 'subject' | 'question';
@@ -89,11 +94,13 @@ export function ReportsPage() {
   const [assessmentId, setAssessmentId] = useState('');
   const [subjectId, setSubjectId] = useState('');
   const [q, setQ] = useState('');
+  const debouncedQ = useDebounce(q, 400);
   const [page, setPage] = useState(1);
   const [selectedStudentId, setSelectedStudentId] = useState<string | null>(null);
 
   const filters = useQuery({
     queryKey: ['report-filters', assessmentId],
+    enabled: !!token,
     queryFn: () =>
       api<Filters>(
         `/api/reports/filters${assessmentId ? `?assessmentId=${assessmentId}` : ''}`,
@@ -102,14 +109,15 @@ export function ReportsPage() {
   });
 
   const listEnabled = useMemo(() => {
+    if (!token) return false;
     if (type === 'grade') return !!gradeId;
     if (type === 'assessment') return !!assessmentId;
     if (type === 'subject') return !!assessmentId && !!subjectId;
     return true;
-  }, [type, gradeId, assessmentId, subjectId]);
+  }, [token, type, gradeId, assessmentId, subjectId]);
 
   const listQuery = useQuery({
-    queryKey: ['report-list', type, gradeId, assessmentId, subjectId, q, page],
+    queryKey: ['report-list', type, gradeId, assessmentId, subjectId, debouncedQ, page],
     enabled: listEnabled,
     queryFn: () => {
       const params = new URLSearchParams({
@@ -117,7 +125,7 @@ export function ReportsPage() {
         page: String(page),
         limit: '20',
       });
-      if (q) params.set('q', q);
+      if (debouncedQ) params.set('q', debouncedQ);
       if (gradeId) params.set('gradeId', gradeId);
       if (assessmentId) params.set('assessmentId', assessmentId);
       if (subjectId) params.set('subjectId', subjectId);
@@ -154,26 +162,34 @@ export function ReportsPage() {
         body: JSON.stringify({ manualScore }),
       }),
     onSuccess: () => {
+      toast.success('Score saved');
       qc.invalidateQueries({ queryKey: ['review-queue'] });
       qc.invalidateQueries({ queryKey: ['report-list'] });
     },
+    onError: (e: Error) => toast.error(e.message || 'Score failed'),
   });
 
   async function download(format: 'csv' | 'xlsx') {
-    const params = new URLSearchParams({ format });
-    if (assessmentId) params.set('assessmentId', assessmentId);
-    if (gradeId) params.set('gradeId', gradeId);
-    if (subjectId) params.set('subjectId', subjectId);
-    const res = await fetch(`${API_URL}/api/reports/export?${params}`, {
-      headers: { Authorization: `Bearer ${token}` },
-    });
-    const blob = await res.blob();
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `report.${format === 'csv' ? 'csv' : 'xlsx'}`;
-    a.click();
-    URL.revokeObjectURL(url);
+    try {
+      const params = new URLSearchParams({ format });
+      if (assessmentId) params.set('assessmentId', assessmentId);
+      if (gradeId) params.set('gradeId', gradeId);
+      if (subjectId) params.set('subjectId', subjectId);
+      const res = await fetch(`${API_URL}/api/reports/export?${params}`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (!res.ok) throw new Error('Export failed');
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `report.${format === 'csv' ? 'csv' : 'xlsx'}`;
+      a.click();
+      URL.revokeObjectURL(url);
+      toast.success(`Exported ${format.toUpperCase()}`);
+    } catch {
+      toast.error('Export failed');
+    }
   }
 
   function changeTab(next: ReportType) {
@@ -186,19 +202,25 @@ export function ReportsPage() {
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <h2 className="font-display text-3xl font-semibold">Reports</h2>
-        <div className="flex gap-2">
-          <Button variant="secondary" onClick={() => download('csv')}>
-            Export CSV
-          </Button>
-          <Button variant="secondary" onClick={() => download('xlsx')}>
-            Export Excel
-          </Button>
-        </div>
-      </div>
+      <PageHeader
+        title="Reports"
+        description="Browse student, grade, assessment, subject, and question performance."
+        actions={
+          <>
+            <Button variant="outline" onClick={() => download('csv')}>
+              <Download className="h-4 w-4" />
+              Export CSV
+            </Button>
+            <Button variant="outline" onClick={() => download('xlsx')}>
+              <Download className="h-4 w-4" />
+              Export Excel
+            </Button>
+          </>
+        }
+      />
 
       <Card>
+        <CardContent className="space-y-4 pt-5">
         <div className="flex flex-wrap gap-2">
           {TABS.map((t) => (
             <button
@@ -206,8 +228,8 @@ export function ReportsPage() {
               type="button"
               onClick={() => changeTab(t.id)}
               className={cn(
-                'rounded-lg px-3 py-2 text-sm',
-                type === t.id ? 'bg-brand-600 text-white' : 'bg-black/5 hover:bg-brand-50',
+                'rounded-lg px-3 py-2 text-sm font-medium transition-colors',
+                type === t.id ? 'bg-primary text-primary-foreground' : 'bg-muted text-muted-foreground hover:bg-accent',
               )}
             >
               {t.label}
@@ -215,10 +237,10 @@ export function ReportsPage() {
           ))}
         </div>
 
-        <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
           {(type === 'students' || type === 'grade' || type === 'question') && (
             <select
-              className="rounded-lg border border-black/10 px-3 py-2 text-sm"
+              className="flex h-10 rounded-lg border border-input bg-card px-3 text-sm"
               value={gradeId}
               onChange={(e) => {
                 setGradeId(e.target.value);
@@ -236,7 +258,7 @@ export function ReportsPage() {
 
           {(type === 'assessment' || type === 'subject' || type === 'question') && (
             <select
-              className="rounded-lg border border-black/10 px-3 py-2 text-sm"
+              className="flex h-10 rounded-lg border border-input bg-card px-3 text-sm"
               value={assessmentId}
               onChange={(e) => {
                 setAssessmentId(e.target.value);
@@ -257,7 +279,7 @@ export function ReportsPage() {
 
           {(type === 'subject' || type === 'question') && (
             <select
-              className="rounded-lg border border-black/10 px-3 py-2 text-sm"
+              className="flex h-10 rounded-lg border border-input bg-card px-3 text-sm"
               value={subjectId}
               onChange={(e) => {
                 setSubjectId(e.target.value);
@@ -284,22 +306,28 @@ export function ReportsPage() {
         </div>
 
         {!listEnabled ? (
-          <p className="mt-4 text-sm text-muted">Select the required filters to load this report.</p>
+          <p className="text-sm text-muted-foreground">Select the required filters to load this report.</p>
         ) : listQuery.isLoading ? (
-          <p className="mt-4 text-sm text-muted">Loading…</p>
+          <div className="space-y-2">
+            {Array.from({ length: 5 }).map((_, i) => (
+              <Skeleton key={i} className="h-10 w-full" />
+            ))}
+          </div>
         ) : listQuery.error ? (
-          <p className="mt-4 text-sm text-danger">Failed to load report.</p>
+          <p className="text-sm text-destructive">
+            {listQuery.error instanceof Error ? listQuery.error.message : 'Failed to load report.'}
+          </p>
         ) : (
-          <div className="mt-4 overflow-x-auto">
+          <div className="overflow-x-auto">
             {listQuery.data?.summary ? (
-              <p className="mb-3 text-sm text-muted">
+              <p className="mb-3 text-sm text-muted-foreground">
                 {listQuery.data.grade?.label ? `${listQuery.data.grade.label} · ` : ''}
                 {listQuery.data.assessment?.name ? `${listQuery.data.assessment.name} · ` : ''}
                 {listQuery.data.subject?.name ? `${listQuery.data.subject.name} · ` : ''}
                 {listQuery.data.total} row(s)
               </p>
             ) : (
-              <p className="mb-3 text-sm text-muted">{listQuery.data?.total ?? 0} row(s)</p>
+              <p className="mb-3 text-sm text-muted-foreground">{listQuery.data?.total ?? 0} row(s)</p>
             )}
             <ReportTable
               type={type}
@@ -308,18 +336,18 @@ export function ReportsPage() {
             />
             <div className="mt-4 flex items-center justify-between gap-2">
               <Button
-                variant="secondary"
+                variant="outline"
                 size="sm"
                 disabled={page <= 1}
                 onClick={() => setPage((p) => Math.max(1, p - 1))}
               >
                 Previous
               </Button>
-              <span className="text-sm text-muted">
+              <span className="text-sm text-muted-foreground">
                 Page {page} / {totalPages}
               </span>
               <Button
-                variant="secondary"
+                variant="outline"
                 size="sm"
                 disabled={page >= totalPages}
                 onClick={() => setPage((p) => p + 1)}
@@ -329,14 +357,23 @@ export function ReportsPage() {
             </div>
           </div>
         )}
+        </CardContent>
       </Card>
+
+      {selectedStudentId && detail.isPending ? (
+        <Card>
+          <CardContent className="flex items-center gap-2 py-8 text-muted-foreground">
+            <Loader2 className="h-4 w-4 animate-spin" /> Loading student report…
+          </CardContent>
+        </Card>
+      ) : null}
 
       {selectedStudentId && detail.data ? (
         <Card>
-          <div className="flex flex-wrap items-start justify-between gap-3">
+          <CardHeader className="flex flex-row flex-wrap items-start justify-between gap-3">
             <div>
-              <h3 className="font-semibold">{detail.data.student.name}</h3>
-              <p className="text-sm text-muted">
+              <CardTitle>{detail.data.student.name}</CardTitle>
+              <p className="text-sm text-muted-foreground">
                 {detail.data.student.registrationId} · {detail.data.student.grade.label} ·{' '}
                 {detail.data.student.status}
               </p>
@@ -344,14 +381,15 @@ export function ReportsPage() {
             <Button variant="ghost" size="sm" onClick={() => setSelectedStudentId(null)}>
               Close
             </Button>
-          </div>
+          </CardHeader>
+          <CardContent>
 
-          <div className="mt-4 space-y-2">
+          <div className="space-y-2">
             {detail.data.assessmentSummaries.map((s) => (
               <div key={s.assessmentId} className="flex flex-wrap items-center gap-2 text-sm">
                 <span className="font-medium">{s.name}</span>
                 <Badge tone={resultTone(s.result)}>{s.result ?? 'n/a'}</Badge>
-                <span className="text-muted">
+                <span className="text-muted-foreground">
                   {s.overallPct ?? '—'}% · {s.subjectsCompleted} subjects · pass ≥ {s.passingScore}%
                 </span>
               </div>
@@ -360,13 +398,13 @@ export function ReportsPage() {
 
           <div className="mt-4 space-y-4">
             {detail.data.attempts.map((a) => (
-              <div key={a.id} className="rounded-lg border border-black/5 p-3">
+              <div key={a.id} className="rounded-lg border border-border p-3">
                 <div className="flex flex-wrap items-center gap-2">
                   <h4 className="font-medium">
                     {a.assessment.name} · {a.subject.name}
                   </h4>
                   <Badge tone={resultTone(a.result)}>{a.result ?? a.status}</Badge>
-                  <span className="text-sm text-muted">
+                  <span className="text-sm text-muted-foreground">
                     {a.score ?? '—'}/{a.maxScore ?? '—'} ({a.pct ?? '—'}%)
                     {a.durationMinutes != null ? ` · ${a.durationMinutes} min` : ''}
                     {a.autoSubmitted ? ' · auto' : ''}
@@ -374,7 +412,7 @@ export function ReportsPage() {
                 </div>
                 <ul className="mt-3 space-y-2 text-sm">
                   {a.responses.map((r) => (
-                    <li key={r.id} className="border-t border-black/5 pt-2">
+                    <li key={r.id} className="border-t border-border pt-2">
                       <p className="font-medium">{r.questionText}</p>
                       <p>
                         Answer: {JSON.stringify(r.answer)}{' '}
@@ -385,7 +423,7 @@ export function ReportsPage() {
                             {r.isCorrect ? 'correct' : 'wrong'}
                           </Badge>
                         )}
-                        <span className="ml-2 text-muted">{r.timeSpentMs} ms</span>
+                        <span className="ml-2 text-muted-foreground">{r.timeSpentMs} ms</span>
                       </p>
                     </li>
                   ))}
@@ -393,25 +431,28 @@ export function ReportsPage() {
               </div>
             ))}
             {!detail.data.attempts.length ? (
-              <p className="text-sm text-muted">No attempts yet.</p>
+              <p className="text-sm text-muted-foreground">No attempts yet.</p>
             ) : null}
           </div>
+          </CardContent>
         </Card>
       ) : null}
 
       <Card>
-        <h3 className="font-semibold">Subjective review queue</h3>
-        <div className="mt-4 space-y-4">
+        <CardHeader>
+          <CardTitle>Subjective review queue</CardTitle>
+        </CardHeader>
+        <CardContent className="space-y-4">
           {(review.data?.responses ?? []).map((r) => (
-            <div key={r.id} className="rounded-lg border border-black/5 p-3">
-              <p className="text-sm text-muted">
+            <div key={r.id} className="rounded-lg border border-border p-3">
+              <p className="text-sm text-muted-foreground">
                 {r.attempt.student.name} · {r.attempt.subject.name}
               </p>
               <p className="mt-1 font-medium">{r.question.content.text}</p>
               <p className="mt-2 text-sm">Student: {JSON.stringify(r.answer)}</p>
-              <p className="text-sm text-muted">Expected: {JSON.stringify(r.question.correctAnswer)}</p>
+              <p className="text-sm text-muted-foreground">Expected: {JSON.stringify(r.question.correctAnswer)}</p>
               {r.aiFeedback ? (
-                <p className="mt-1 text-sm text-brand-700">
+                <p className="mt-1 text-sm text-primary">
                   AI ({r.aiScore}): {r.aiFeedback}
                 </p>
               ) : null}
@@ -438,8 +479,10 @@ export function ReportsPage() {
               </div>
             </div>
           ))}
-          {!review.data?.responses?.length ? <p className="text-sm text-muted">No items need review.</p> : null}
-        </div>
+          {!review.data?.responses?.length ? (
+            <p className="text-sm text-muted-foreground">No items need review.</p>
+          ) : null}
+        </CardContent>
       </Card>
     </div>
   );
@@ -455,14 +498,14 @@ function ReportTable({
   onSelectStudent: (id: string) => void;
 }) {
   if (!rows.length) {
-    return <p className="text-sm text-muted">No rows.</p>;
+    return <p className="text-sm text-muted-foreground">No rows.</p>;
   }
 
   if (type === 'question') {
     return (
       <table className="w-full text-left text-sm">
         <thead>
-          <tr className="border-b border-black/5 text-muted">
+          <tr className="border-b border-border text-muted-foreground">
             <th className="py-2">Question</th>
             <th>Subject</th>
             <th>Attempts</th>
@@ -473,14 +516,14 @@ function ReportTable({
         </thead>
         <tbody>
           {rows.map((r) => (
-            <tr key={String(r.id)} className="border-b border-black/5">
+            <tr key={String(r.id)} className="border-b border-border">
               <td className="max-w-xs truncate py-2" title={String(r.text ?? '')}>
                 {String(r.text ?? '')}
               </td>
               <td>{(r.subject as { name?: string })?.name}</td>
               <td>{String(r.attempts ?? 0)}</td>
-              <td>{r.accuracyPct != null ? `${r.accuracyPct}%` : '—'}</td>
-              <td>{r.avgTimeMs != null ? `${r.avgTimeMs} ms` : '—'}</td>
+              <td>{r.accuracyPct != null ? `${String(r.accuracyPct)}%` : '—'}</td>
+              <td>{r.avgTimeMs != null ? `${String(r.avgTimeMs)} ms` : '—'}</td>
               <td>{String(r.needsReviewCount ?? 0)}</td>
             </tr>
           ))}
@@ -493,7 +536,7 @@ function ReportTable({
     return (
       <table className="w-full text-left text-sm">
         <thead>
-          <tr className="border-b border-black/5 text-muted">
+          <tr className="border-b border-border text-muted-foreground">
             <th className="py-2">Student</th>
             <th>Reg ID</th>
             <th>Score</th>
@@ -506,7 +549,7 @@ function ReportTable({
           {rows.map((r) => (
             <tr
               key={String(r.attemptId)}
-              className="cursor-pointer border-b border-black/5 hover:bg-brand-50"
+              className="cursor-pointer border-b border-border hover:bg-accent/50"
               onClick={() => onSelectStudent(String(r.studentId))}
             >
               <td className="py-2">{String(r.name)}</td>
@@ -533,7 +576,7 @@ function ReportTable({
   return (
     <table className="w-full text-left text-sm">
       <thead>
-        <tr className="border-b border-black/5 text-muted">
+        <tr className="border-b border-border text-muted-foreground">
           <th className="py-2">Student</th>
           <th>Reg ID</th>
           <th>Subjects</th>
@@ -546,7 +589,7 @@ function ReportTable({
         {rows.map((r) => (
           <tr
             key={String(r.id)}
-            className="cursor-pointer border-b border-black/5 hover:bg-brand-50"
+            className="cursor-pointer border-b border-border hover:bg-accent/50"
             onClick={() => onSelectStudent(String(r.id))}
           >
             <td className="py-2">{String(r.name)}</td>

@@ -1,5 +1,6 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
+import { Toaster } from 'sonner';
 import { AuthProvider } from '@/lib/auth';
 import { StudentLoginPage } from '@/pages/student-login';
 import { AdminLoginPage } from '@/pages/admin-login';
@@ -14,7 +15,20 @@ import { AssessmentsPage } from '@/pages/admin/assessments';
 import { ReportsPage } from '@/pages/admin/reports';
 import { SettingsPage } from '@/pages/admin/settings';
 
-const qc = new QueryClient();
+const qc = new QueryClient({
+  defaultOptions: {
+    queries: {
+      staleTime: 15_000,
+      retry: (count, error) => {
+        if (error instanceof Error && 'status' in error && (error as { status: number }).status === 401) {
+          return false;
+        }
+        return count < 1;
+      },
+      refetchOnWindowFocus: false,
+    },
+  },
+});
 
 export default function App() {
   return (
@@ -42,6 +56,7 @@ export default function App() {
             <Route path="*" element={<Navigate to="/login" replace />} />
           </Routes>
         </BrowserRouter>
+        <Toaster richColors position="top-right" closeButton />
       </AuthProvider>
     </QueryClientProvider>
   );
