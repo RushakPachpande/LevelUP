@@ -39,7 +39,7 @@ type Dashboard = {
   timerFunction?: string;
   subjects: {
     subject: { id: string; name: string };
-    state: 'locked' | 'available' | 'in_progress' | 'completed' | 'exhausted';
+    state: 'locked' | 'available' | 'in_progress' | 'paused' | 'completed' | 'exhausted';
     restartCount?: number;
     maxRestarts?: number | null;
     restartsExhausted?: boolean;
@@ -50,7 +50,7 @@ type Dashboard = {
 
 function stateTone(state: Dashboard['subjects'][number]['state']): 'success' | 'warn' | 'danger' | 'default' {
   if (state === 'completed') return 'success';
-  if (state === 'in_progress') return 'warn';
+  if (state === 'in_progress' || state === 'paused') return 'warn';
   if (state === 'exhausted') return 'danger';
   return 'default';
 }
@@ -217,7 +217,8 @@ export function StudentDashboardPage() {
 
               <div className="grid gap-4 sm:grid-cols-2">
                 {data.subjects.map((s, index) => {
-                  const actionable = s.state === 'available' || s.state === 'in_progress';
+                  const actionable =
+                    s.state === 'available' || s.state === 'in_progress' || s.state === 'paused';
                   const busy = startingId === s.subject.id;
                   return (
                     <Card
@@ -247,6 +248,11 @@ export function StudentDashboardPage() {
                               <>
                                 <CheckCircle2 className="h-3.5 w-3.5" />
                                 Finished
+                              </>
+                            ) : s.state === 'paused' ? (
+                              <>
+                                <BookOpenCheck className="h-3.5 w-3.5" />
+                                Timer paused — resume to continue
                               </>
                             ) : s.state === 'in_progress' ? (
                               <>
@@ -286,12 +292,12 @@ export function StudentDashboardPage() {
                           <Button disabled={busy} onClick={() => startOrResume(s.subject.id, s.attempt?.id)}>
                             {busy ? (
                               <Loader2 className="h-4 w-4 animate-spin" />
-                            ) : s.state === 'in_progress' ? (
+                            ) : s.state === 'in_progress' || s.state === 'paused' ? (
                               <BookOpenCheck className="h-4 w-4" />
                             ) : (
                               <Play className="h-4 w-4" />
                             )}
-                            {s.state === 'in_progress' ? 'Resume' : 'Start'}
+                            {s.state === 'in_progress' || s.state === 'paused' ? 'Resume' : 'Start'}
                           </Button>
                         ) : null}
                       </CardContent>

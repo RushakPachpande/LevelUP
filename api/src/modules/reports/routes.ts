@@ -25,7 +25,9 @@ reportsRouter.get('/dashboard', async (req: AuthedRequest, res, next) => {
       prisma.student.count({ where: { schoolId } }),
       prisma.question.count({ where: { schoolId } }),
       prisma.assessment.count({ where: { schoolId } }),
-      prisma.subjectAttempt.count({ where: { schoolId, status: 'in_progress' } }),
+      prisma.subjectAttempt.count({
+        where: { schoolId, status: { in: ['in_progress', 'paused'] } },
+      }),
       prisma.subjectAttempt.findMany({
         where: { schoolId, status: { in: ['submitted', 'auto_submitted'] } },
         select: { score: true, maxScore: true, startedAt: true, submittedAt: true },

@@ -16,8 +16,11 @@ type CurrentPayload = {
   completed?: boolean;
   subjectComplete?: boolean;
   autoSubmitted?: boolean;
+  heartbeatIntervalMs?: number;
+  heartbeatTimeoutMs?: number;
   attempt?: {
     id: string;
+    status?: string;
     currentIndex: number;
     total: number;
     deadlineAt: string;
@@ -38,6 +41,18 @@ type CurrentPayload = {
     };
   };
   serverNow?: string;
+};
+
+type HeartbeatPayload = {
+  ok?: boolean;
+  status?: string;
+  expired?: boolean;
+  autoSubmitted?: boolean;
+  paused?: boolean;
+  deadlineAt?: string;
+  remainingMs?: number | null;
+  serverNow?: string;
+  heartbeatIntervalMs?: number;
 };
 
 function tabSwitchTone(count: number) {
@@ -118,6 +133,12 @@ export function AssessmentPage() {
     }
   }, [data?.question?.id, data?.serverNow, data?.attempt?.tabSwitchCount]);
 
+  const leaveOnServerExpiry = () => {
+    void qc.invalidateQueries({ queryKey: ['student-dashboard', user?.id] });
+    nav('/student/subject-complete');
+  };
+
+  // Display-only countdown. Expiry navigation is server-driven (heartbeat /current).
   useEffect(() => {
     if (!data?.attempt?.deadlineAt || !enabled) return;
     if (data.attempt.paused) {
@@ -131,14 +152,21 @@ export function AssessmentPage() {
       setRemainingMs(left);
       if (left <= 0 && !autoSubmitLock.current) {
         autoSubmitLock.current = true;
-        api(`/api/attempts/${attemptId}/submit`, {
-          method: 'POST',
-          token,
-          body: JSON.stringify({ auto: true }),
-        })
-          .then(() => {
-            void qc.invalidateQueries({ queryKey: ['student-dashboard', user?.id] });
-            nav('/student/subject-complete');
+        void api<CurrentPayload>(`/api/attempts/${attemptId}/current`, { token })
+          .then((res) => {
+            if (res.expired || res.autoSubmitted || res.completed) {
+              leaveOnServerExpiry();
+              return;
+            }
+            if (res.attempt?.deadlineAt) {
+              const nextLeft =
+                new Date(res.attempt.deadlineAt).getTime() - (Date.now() + clockOffset);
+              setRemainingMs(Math.max(0, nextLeft));
+              if (res.serverNow) {
+                setClockOffset(new Date(res.serverNow).getTime() - Date.now());
+              }
+            }
+            autoSubmitLock.current = false;
           })
           .catch(() => {
             autoSubmitLock.current = false;
@@ -161,7 +189,72 @@ export function AssessmentPage() {
     user?.id,
   ]);
 
-  // Disconnect / page close / SPA leave → pause timer (not tab blur)
+  // Primary disconnect detection: heartbeat while attempt is running
+  useEffect(() => {
+    if (!enabled || !attemptId || !token) return;
+    if (data?.attempt?.paused) return;
+
+    const intervalMs = data?.heartbeatIntervalMs ?? 20_000;
+
+    const beat = () => {
+      void api<HeartbeatPayload>(`/api/attempts/${attemptId}/heartbeat`, {
+        method: 'POST',
+        token,
+        body: '{}',
+      })
+        .then((res) => {
+          if (res.serverNow) {
+            setClockOffset(new Date(res.serverNow).getTime() - Date.now());
+          }
+          if (res.expired || res.autoSubmitted || res.status === 'auto_submitted' || res.status === 'submitted') {
+            leaveOnServerExpiry();
+            return;
+          }
+          if (res.status === 'paused' || res.paused || res.status === 'voided') {
+            // Confirm via /current before bouncing — avoids a single race heartbeat after remount
+            void refetch()
+              .then((result) => {
+                const cur = result.data;
+                if (cur?.attempt && !cur.expired && !cur.completed) {
+                  return;
+                }
+                void qc.invalidateQueries({ queryKey: ['student-dashboard', user?.id] });
+                nav('/student');
+              })
+              .catch(() => {
+                void qc.invalidateQueries({ queryKey: ['student-dashboard', user?.id] });
+                nav('/student');
+              });
+            return;
+          }
+          if (typeof res.remainingMs === 'number') {
+            setRemainingMs(res.remainingMs);
+          } else if (res.deadlineAt) {
+            const left = new Date(res.deadlineAt).getTime() - (Date.now() + clockOffset);
+            setRemainingMs(Math.max(0, left));
+          }
+        })
+        .catch(() => undefined);
+    };
+
+    beat();
+    const id = setInterval(beat, intervalMs);
+    return () => clearInterval(id);
+  }, [
+    attemptId,
+    token,
+    enabled,
+    data?.attempt?.paused,
+    data?.heartbeatIntervalMs,
+    clockOffset,
+    nav,
+    qc,
+    user?.id,
+    refetch,
+  ]);
+
+  // Disconnect beacon on unload / offline only — not on React effect teardown
+  // (Strict Mode remount + SPA unmount must not void a live attempt).
   useEffect(() => {
     if (!enabled || !attemptId || !token) return;
 
@@ -185,8 +278,6 @@ export function AssessmentPage() {
     window.addEventListener('beforeunload', onBeforeUnload);
     window.addEventListener('online', onOnline);
     return () => {
-      // SPA Back / in-app navigation: document may not unload — pause on unmount
-      pause();
       window.removeEventListener('offline', onOffline);
       window.removeEventListener('pagehide', onPageHide);
       window.removeEventListener('beforeunload', onBeforeUnload);

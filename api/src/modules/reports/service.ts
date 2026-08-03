@@ -285,7 +285,7 @@ async function listByAssessment(
     const done = atts.filter((a) => DONE.includes(a.status));
     const scoreSum = done.reduce((s, a) => s + (a.score ?? 0), 0);
     const maxSum = done.reduce((s, a) => s + (a.maxScore ?? 0), 0);
-    const inProgress = atts.some((a) => a.status === 'in_progress');
+    const inProgress = atts.some((a) => a.status === 'in_progress' || a.status === 'paused');
     return {
       id: student.id,
       registrationId: student.registrationId,

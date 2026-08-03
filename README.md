@@ -21,16 +21,22 @@ See [HOW-TO-RUN.md](HOW-TO-RUN.md) for local setup.
 
 ## Assessment timer behaviour (`TIMER_FUNCTION`)
 
-When a student leaves an in-progress subject (tab close, browser close, network drop, SPA navigation away), the API decides what happens based on a single environment variable on the **API**:
+Disconnect handling is **heartbeat-first**. The assessment page posts `POST /api/attempts/:id/heartbeat` about every **20s**. An in-API sweeper (every **15s**) treats a subject attempt as disconnected when `lastHeartbeat` is older than **`HEARTBEAT_TIMEOUT_MS`** (default **45s**), then applies `TIMER_FUNCTION`. Unload / `POST .../disconnect` beacons remain a best-effort supplement only — browsers often fail to deliver them, so they are not the primary signal.
 
 ```env
 # api/.env
 TIMER_FUNCTION=start-over
+HEARTBEAT_INTERVAL_MS=20000
+HEARTBEAT_TIMEOUT_MS=45000
 ```
 
-If omitted, the default is **`start-over`**.
+If `TIMER_FUNCTION` is omitted, the default is **`start-over`**.
 
-Set this in [`api/.env`](api/.env) (see [`api/.env.example`](api/.env.example)). Restart the API after changing it. Behaviour is read at process startup — it is not configured per school in the database.
+Set these in [`api/.env`](api/.env) (see [`api/.env.example`](api/.env.example)). Restart the API after changing them. Behaviour is read at process startup — it is not configured per school in the database.
+
+The client countdown is display-only; expiry and auto-submit are confirmed by the API (`/current`, heartbeat, or answer/submit). MVP assumes a **single API process** (or sticky routing) for the in-process sweeper.
+
+See also [docs/Configurable Assessment Timer Strategy.md](docs/Configurable%20Assessment%20Timer%20Strategy.md).
 
 ### Supported values
 
@@ -79,5 +85,7 @@ Use for traditional timed exams where the clock never stops.
 | Setting | Where |
 |---------|--------|
 | `TIMER_FUNCTION` | `api/.env` (server-wide) |
+| `HEARTBEAT_INTERVAL_MS` | `api/.env` (client guidance; exposed on dashboard/`/current`) |
+| `HEARTBEAT_TIMEOUT_MS` | `api/.env` (sweeper stale threshold) |
 | Max restarts per subject | Admin → Assessments → create/edit assessment |
 | Reset a student’s restart counter | Admin → Reports → open student → Restart counters / Reset restarts |
