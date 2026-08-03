@@ -30,6 +30,7 @@ type Assessment = {
   passingScore: number;
   shuffleQuestions: boolean;
   shuffleOptions: boolean;
+  maxRestarts?: number | null;
   instructions?: string | null;
   startsAt?: string | null;
   endsAt?: string | null;
@@ -37,6 +38,8 @@ type Assessment = {
   grade: { id: string; label: string };
   subjects: { subjectId: string; sortOrder: number; subject: { id: string; name: string } }[];
 };
+
+type RestartMode = 'unlimited' | 'disabled' | 'limited';
 
 type FormState = {
   name: string;
@@ -48,6 +51,8 @@ type FormState = {
   shuffleQuestions: boolean;
   shuffleOptions: boolean;
   showScoresToStudent: boolean;
+  restartMode: RestartMode;
+  maxRestartsLimited: number;
   instructions: string;
   startsAt: string;
   endsAt: string;
@@ -64,11 +69,25 @@ const emptyForm: FormState = {
   shuffleQuestions: true,
   shuffleOptions: true,
   showScoresToStudent: false,
+  restartMode: 'unlimited',
+  maxRestartsLimited: 5,
   instructions: '',
   startsAt: '',
   endsAt: '',
   subjectIds: [],
 };
+
+function maxRestartsFromForm(form: FormState): number | null {
+  if (form.restartMode === 'unlimited') return null;
+  if (form.restartMode === 'disabled') return 0;
+  return Math.max(0, Number(form.maxRestartsLimited) || 0);
+}
+
+function restartModeFromValue(maxRestarts: number | null | undefined): RestartMode {
+  if (maxRestarts == null) return 'unlimited';
+  if (maxRestarts === 0) return 'disabled';
+  return 'limited';
+}
 
 function statusTone(status: string): 'success' | 'warn' | 'danger' | 'default' {
   if (status === 'published') return 'success';
@@ -121,8 +140,10 @@ export function AssessmentsPage() {
   const assessments = useQuery({
     queryKey: ['assessments'],
     enabled: !!token,
-    queryFn: () => api<{ assessments: Assessment[] }>('/api/assessments', { token }),
+    queryFn: () =>
+      api<{ assessments: Assessment[]; timerFunction?: string }>('/api/assessments', { token }),
   });
+  const timerFunction = assessments.data?.timerFunction ?? 'start-over';
 
   const activeGrades = useMemo(
     () => (grades.data?.grades ?? []).filter((g) => g.isActive !== false),
@@ -192,6 +213,8 @@ export function AssessmentsPage() {
         shuffleQuestions: a.shuffleQuestions,
         shuffleOptions: a.shuffleOptions,
         showScoresToStudent: a.showScoresToStudent,
+        restartMode: restartModeFromValue(a.maxRestarts),
+        maxRestartsLimited: a.maxRestarts && a.maxRestarts > 0 ? a.maxRestarts : 5,
         instructions: a.instructions ?? '',
         startsAt: a.startsAt ?? '',
         endsAt: a.endsAt ?? '',
@@ -215,6 +238,7 @@ export function AssessmentsPage() {
         shuffleQuestions: form.shuffleQuestions,
         shuffleOptions: form.shuffleOptions,
         showScoresToStudent: form.showScoresToStudent,
+        maxRestarts: maxRestartsFromForm(form),
         instructions: form.instructions || null,
         startsAt: form.startsAt ? new Date(form.startsAt).toISOString() : null,
         endsAt: form.endsAt ? new Date(form.endsAt).toISOString() : null,
@@ -370,7 +394,7 @@ export function AssessmentsPage() {
         description={
           assessments.isPending
             ? 'Create, configure, publish, and update grade assessments.'
-            : `${total} assessment${total === 1 ? '' : 's'}${debouncedQ || statusFilter !== 'all' || gradeFilter !== 'all' ? ' matching filters' : ''}`
+            : `${total} assessment${total === 1 ? '' : 's'}${debouncedQ || statusFilter !== 'all' || gradeFilter !== 'all' ? ' matching filters' : ''} · Server timer mode: ${timerFunction}`
         }
         actions={
           <Button onClick={openCreate}>
@@ -558,6 +582,34 @@ export function AssessmentsPage() {
                     {label}
                   </label>
                 ))}
+              </div>
+              <div className="space-y-2">
+                <Label>Max restarts (per subject)</Label>
+                <p className="text-xs text-muted-foreground">
+                  Applies when server <code className="text-foreground">TIMER_FUNCTION=start-over</code>. Current
+                  mode: {timerFunction}.
+                </p>
+                <Select
+                  value={form.restartMode}
+                  onValueChange={(v) => setForm({ ...form, restartMode: v as RestartMode })}
+                >
+                  <SelectTrigger>
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="unlimited">Unlimited restarts</SelectItem>
+                    <SelectItem value="disabled">Disable restarts (lock after first interrupt)</SelectItem>
+                    <SelectItem value="limited">Limited restarts</SelectItem>
+                  </SelectContent>
+                </Select>
+                {form.restartMode === 'limited' ? (
+                  <Input
+                    type="number"
+                    min={1}
+                    value={form.maxRestartsLimited}
+                    onChange={(e) => setForm({ ...form, maxRestartsLimited: Number(e.target.value) })}
+                  />
+                ) : null}
               </div>
               <div className="space-y-2">
                 <Label>Subject order</Label>

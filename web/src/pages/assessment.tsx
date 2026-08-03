@@ -65,8 +65,9 @@ function timerTone(remainingMs: number | null) {
   return { className: 'bg-card border-border', pulse: false, strong: false };
 }
 
-function beaconPause(attemptId: string, token: string) {
-  const url = `${API_URL}/api/attempts/${attemptId}/pause`;
+/** Server interprets by TIMER_FUNCTION: pause / void / no-op */
+function beaconDisconnect(attemptId: string, token: string) {
+  const url = `${API_URL}/api/attempts/${attemptId}/disconnect`;
   try {
     void fetch(url, {
       method: 'POST',
@@ -164,7 +165,7 @@ export function AssessmentPage() {
   useEffect(() => {
     if (!enabled || !attemptId || !token) return;
 
-    const pause = () => beaconPause(attemptId, token);
+    const pause = () => beaconDisconnect(attemptId, token);
 
     const onOffline = () => {
       pause();

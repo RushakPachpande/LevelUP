@@ -11,7 +11,8 @@ import {
   LogOut,
   Play,
 } from 'lucide-react';
-import { api } from '@/lib/api';
+import { toast } from 'sonner';
+import { api, ApiError } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import { Avatar } from '@/components/ui/avatar';
 import { Button } from '@/components/ui/button';
@@ -32,19 +33,25 @@ type Dashboard = {
     instructions?: string;
     showScoresToStudent: boolean;
     timerMinutes: number;
+    maxRestarts?: number | null;
     grade: { label: string };
   };
+  timerFunction?: string;
   subjects: {
     subject: { id: string; name: string };
-    state: 'locked' | 'available' | 'in_progress' | 'completed';
+    state: 'locked' | 'available' | 'in_progress' | 'completed' | 'exhausted';
+    restartCount?: number;
+    maxRestarts?: number | null;
+    restartsExhausted?: boolean;
     attempt: { id: string; score?: number; maxScore?: number } | null;
   }[];
   completed: boolean;
 };
 
-function stateTone(state: Dashboard['subjects'][number]['state']): 'success' | 'warn' | 'default' {
+function stateTone(state: Dashboard['subjects'][number]['state']): 'success' | 'warn' | 'danger' | 'default' {
   if (state === 'completed') return 'success';
   if (state === 'in_progress') return 'warn';
+  if (state === 'exhausted') return 'danger';
   return 'default';
 }
 
@@ -71,13 +78,16 @@ export function StudentDashboardPage() {
   async function startOrResume(subjectId: string, _attemptId?: string) {
     setStartingId(subjectId);
     try {
-      // Always hit /start so server can resume a paused in_progress attempt
+      // Always hit /start so server can resume / void / create per TIMER_FUNCTION
       const res = await api<{ attemptId: string }>('/api/attempts/start', {
         method: 'POST',
         token,
         body: JSON.stringify({ subjectId }),
       });
       nav(`/student/assessment/${res.attemptId}`);
+    } catch (err) {
+      toast.error(err instanceof ApiError ? err.message : 'Could not start subject');
+      void refetch();
     } finally {
       setStartingId(null);
     }
@@ -214,7 +224,7 @@ export function StudentDashboardPage() {
                       key={s.subject.id}
                       className={cn(
                         'flex flex-col transition-shadow',
-                        s.state === 'locked' && 'opacity-75',
+                        (s.state === 'locked' || s.state === 'exhausted') && 'opacity-75',
                         actionable && 'hover:shadow-md',
                       )}
                     >
@@ -227,6 +237,11 @@ export function StudentDashboardPage() {
                               <>
                                 <Lock className="h-3.5 w-3.5" />
                                 Complete the previous subject first
+                              </>
+                            ) : s.state === 'exhausted' ? (
+                              <>
+                                <Lock className="h-3.5 w-3.5" />
+                                No restart attempts remaining
                               </>
                             ) : s.state === 'completed' ? (
                               <>
@@ -245,6 +260,14 @@ export function StudentDashboardPage() {
                               </>
                             )}
                           </CardDescription>
+                          {typeof s.restartCount === 'number' &&
+                          data.timerFunction === 'start-over' &&
+                          s.restartCount > 0 ? (
+                            <p className="text-xs text-muted-foreground">
+                              Restarts used: {s.restartCount}
+                              {s.maxRestarts == null ? ' (unlimited)' : ` / ${s.maxRestarts}`}
+                            </p>
+                          ) : null}
                         </div>
                         <Badge tone={stateTone(s.state)}>{stateLabel(s.state)}</Badge>
                       </CardHeader>

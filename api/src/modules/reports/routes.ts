@@ -11,6 +11,7 @@ import {
   getFilters,
   getStudentReport,
   listReports,
+  resetStudentSubjectRestarts,
   type ReportListType,
 } from './service.js';
 
@@ -113,6 +114,24 @@ reportsRouter.get('/student/:studentId', async (req: AuthedRequest, res, next) =
     next(err);
   }
 });
+
+reportsRouter.post(
+  '/students/:studentId/subjects/:subjectId/reset-restarts',
+  validateBody(z.object({ assessmentId: z.string().uuid() })),
+  async (req: AuthedRequest, res, next) => {
+    try {
+      const result = await resetStudentSubjectRestarts(
+        req.auth!.schoolId!,
+        req.params.studentId,
+        req.params.subjectId,
+        req.body.assessmentId,
+      );
+      res.json({ ok: true, ...result });
+    } catch (err) {
+      next(err);
+    }
+  },
+);
 
 reportsRouter.get('/export', async (req: AuthedRequest, res, next) => {
   try {

@@ -63,8 +63,10 @@ type StudentDetail = {
   }[];
   attempts: {
     id: string;
-    subject: { name: string };
-    assessment: { name: string };
+    subject: { id: string; name: string };
+    assessment: { id: string; name: string };
+    assessmentId: string;
+    subjectId: string;
     status: string;
     score: number | null;
     maxScore: number | null;
@@ -72,6 +74,10 @@ type StudentDetail = {
     result: string | null;
     durationMinutes: number | null;
     autoSubmitted: boolean;
+    restartCount?: number;
+    maxRestarts?: number | null;
+    restartsRemaining?: number | null;
+    restartsExhausted?: boolean;
     responses: {
       id: string;
       questionText: string;
@@ -80,6 +86,16 @@ type StudentDetail = {
       timeSpentMs: number;
       needsReview: boolean;
     }[];
+  }[];
+  restarts?: {
+    assessmentId: string;
+    assessmentName: string;
+    subjectId: string;
+    subjectName: string;
+    restartCount: number;
+    maxRestarts: number | null;
+    restartsRemaining: number | null;
+    restartsExhausted: boolean;
   }[];
 };
 
@@ -184,6 +200,28 @@ export function ReportsPage() {
       qc.invalidateQueries({ queryKey: ['report-list'] });
     },
     onError: (e: Error) => toast.error(e.message || 'Score failed'),
+  });
+
+  const resetRestartsMut = useMutation({
+    mutationFn: ({
+      studentId,
+      subjectId,
+      assessmentId,
+    }: {
+      studentId: string;
+      subjectId: string;
+      assessmentId: string;
+    }) =>
+      api(`/api/reports/students/${studentId}/subjects/${subjectId}/reset-restarts`, {
+        method: 'POST',
+        token,
+        body: JSON.stringify({ assessmentId }),
+      }),
+    onSuccess: () => {
+      toast.success('Restart counter reset');
+      qc.invalidateQueries({ queryKey: ['report-student', selectedStudentId] });
+    },
+    onError: (e: Error) => toast.error(e.message || 'Reset failed'),
   });
 
   async function download(format: 'csv' | 'xlsx') {
@@ -430,6 +468,50 @@ export function ReportsPage() {
               </section>
             ) : null}
 
+            {(detail.data.restarts?.length ?? 0) > 0 ? (
+              <section className="space-y-3">
+                <h3 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                  Restart counters (start-over mode)
+                </h3>
+                <ul className="divide-y divide-border rounded-xl border border-border">
+                  {detail.data.restarts!.map((r) => (
+                    <li
+                      key={`${r.assessmentId}-${r.subjectId}`}
+                      className="flex flex-wrap items-center justify-between gap-3 px-4 py-3"
+                    >
+                      <div>
+                        <p className="font-medium">
+                          {r.assessmentName}
+                          <span className="text-muted-foreground"> · {r.subjectName}</span>
+                        </p>
+                        <p className="text-sm text-muted-foreground">
+                          Restarts: {r.restartCount}
+                          {r.maxRestarts == null
+                            ? ' · unlimited'
+                            : ` · remaining ${r.restartsRemaining ?? 0} of ${r.maxRestarts}`}
+                          {r.restartsExhausted ? ' · exhausted' : ''}
+                        </p>
+                      </div>
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        disabled={resetRestartsMut.isPending || r.restartCount === 0}
+                        onClick={() =>
+                          resetRestartsMut.mutate({
+                            studentId: selectedStudentId!,
+                            subjectId: r.subjectId,
+                            assessmentId: r.assessmentId,
+                          })
+                        }
+                      >
+                        Reset counter
+                      </Button>
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            ) : null}
+
             <section className="space-y-4">
               <h3 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
                 Subject attempts
@@ -446,9 +528,34 @@ export function ReportsPage() {
                         {a.score ?? '—'}/{a.maxScore ?? '—'} ({a.pct ?? '—'}%)
                         {a.durationMinutes != null ? ` · ${a.durationMinutes} min` : ''}
                         {a.autoSubmitted ? ' · auto-submitted' : ''}
+                        {typeof a.restartCount === 'number'
+                          ? ` · restarts ${a.restartCount}${
+                              a.maxRestarts == null
+                                ? ' (unlimited)'
+                                : ` / ${a.maxRestarts}${a.restartsExhausted ? ' exhausted' : ''}`
+                            }`
+                          : ''}
                       </p>
                     </div>
-                    <Badge tone={resultTone(a.result)}>{a.result ?? a.status.replace(/_/g, ' ')}</Badge>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Badge tone={resultTone(a.result)}>{a.result ?? a.status.replace(/_/g, ' ')}</Badge>
+                      {typeof a.restartCount === 'number' && a.restartCount > 0 ? (
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          disabled={resetRestartsMut.isPending}
+                          onClick={() =>
+                            resetRestartsMut.mutate({
+                              studentId: selectedStudentId!,
+                              subjectId: a.subjectId,
+                              assessmentId: a.assessmentId,
+                            })
+                          }
+                        >
+                          Reset restarts
+                        </Button>
+                      ) : null}
+                    </div>
                   </div>
                   {a.responses.length ? (
                     <Table className="min-w-0">

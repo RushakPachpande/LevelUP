@@ -507,15 +507,30 @@ export async function getStudentReport(schoolId: string, studentId: string) {
     orderBy: { startedAt: 'asc' },
   });
 
+  const restarts = await prisma.subjectAttemptRestart.findMany({
+    where: { studentId: student.id, schoolId },
+    include: { subject: true, assessment: true },
+  });
+  const restartKey = (assessmentId: string, subjectId: string) => `${assessmentId}:${subjectId}`;
+  const restartMap = new Map(restarts.map((r) => [restartKey(r.assessmentId, r.subjectId), r]));
+
   const enriched = attempts.map((a) => {
     const pct = scorePct(a.score, a.maxScore);
     const dur = durationMs(a.startedAt, a.submittedAt);
+    const restart = restartMap.get(restartKey(a.assessmentId, a.subjectId));
+    const restartCount = restart?.restartCount ?? 0;
+    const maxRestarts = a.assessment.maxRestarts;
+    const exhausted = maxRestarts != null && restartCount >= maxRestarts;
     return {
       ...a,
       pct,
       result: DONE.includes(a.status) ? passFail(a.score, a.maxScore, a.assessment.passingScore) : null,
       durationMs: dur,
       durationMinutes: dur != null ? Math.round((dur / 60000) * 10) / 10 : null,
+      restartCount,
+      maxRestarts,
+      restartsRemaining: maxRestarts == null ? null : Math.max(0, maxRestarts - restartCount),
+      restartsExhausted: exhausted,
       responses: a.responses.map((r) => ({
         ...r,
         questionText: (r.question.content as { text?: string })?.text ?? '',
@@ -545,7 +560,64 @@ export async function getStudentReport(schoolId: string, studentId: string) {
     };
   });
 
-  return { student, attempts: enriched, assessmentSummaries };
+  const restartRows = restarts.map((r) => ({
+    id: r.id,
+    assessmentId: r.assessmentId,
+    assessmentName: r.assessment.name,
+    subjectId: r.subjectId,
+    subjectName: r.subject.name,
+    restartCount: r.restartCount,
+    maxRestarts: r.assessment.maxRestarts,
+    restartsRemaining:
+      r.assessment.maxRestarts == null ? null : Math.max(0, r.assessment.maxRestarts - r.restartCount),
+    restartsExhausted:
+      r.assessment.maxRestarts != null && r.restartCount >= r.assessment.maxRestarts,
+    exhaustedAt: r.exhaustedAt,
+  }));
+
+  return { student, attempts: enriched, assessmentSummaries, restarts: restartRows };
+}
+
+export async function resetStudentSubjectRestarts(
+  schoolId: string,
+  studentId: string,
+  subjectId: string,
+  assessmentId: string,
+) {
+  const student = await prisma.student.findFirst({ where: { id: studentId, schoolId } });
+  if (!student) throw new AppError(404, 'Student not found');
+
+  const existing = await prisma.subjectAttemptRestart.findUnique({
+    where: {
+      studentId_assessmentId_subjectId: { studentId, assessmentId, subjectId },
+    },
+  });
+  if (!existing || existing.schoolId !== schoolId) {
+    // Nothing to reset — ensure a zeroed row for clarity
+    const assessment = await prisma.assessment.findFirst({ where: { id: assessmentId, schoolId } });
+    if (!assessment) throw new AppError(404, 'Assessment not found');
+    await prisma.subjectAttemptRestart.upsert({
+      where: {
+        studentId_assessmentId_subjectId: { studentId, assessmentId, subjectId },
+      },
+      create: {
+        schoolId,
+        assessmentId,
+        studentId,
+        subjectId,
+        restartCount: 0,
+        exhaustedAt: null,
+      },
+      update: { restartCount: 0, exhaustedAt: null },
+    });
+    return { restartCount: 0 };
+  }
+
+  await prisma.subjectAttemptRestart.update({
+    where: { id: existing.id },
+    data: { restartCount: 0, exhaustedAt: null },
+  });
+  return { restartCount: 0 };
 }
 
 export async function buildExportRows(

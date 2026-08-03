@@ -11,6 +11,8 @@ const envSchema = z.object({
   OPENROUTER_API_KEY: z.string().optional().default(''),
   OPENROUTER_MODEL: z.string().default('openai/gpt-4o-mini'),
   STORAGE_PROVIDER: z.enum(['local', 's3']).default('local'),
+  /** Assessment disconnect behaviour: pause-timer | start-over | none */
+  TIMER_FUNCTION: z.enum(['pause-timer', 'start-over', 'none']).default('start-over'),
 });
 
 export type Env = z.infer<typeof envSchema>;
