@@ -1,8 +1,8 @@
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Loader2, Plus } from 'lucide-react';
+import { CheckCircle2, Loader2, Pencil, Plus, Power, PowerOff, RefreshCw, Shield, ShieldOff } from 'lucide-react';
 import { toast } from 'sonner';
-import { api } from '@/lib/api';
+import { api, ApiError } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import { PageHeader } from '@/components/admin/page-header';
 import { Button } from '@/components/ui/button';
@@ -12,21 +12,42 @@ import { Label } from '@/components/ui/label';
 import { Badge } from '@/components/ui/badge';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Sheet, SheetBody, SheetContent, SheetFooter, SheetHeader, SheetTitle } from '@/components/ui/sheet';
+import { ConfirmDialog } from '@/components/confirm-dialog';
 
 type Grade = { id: string; label: string; level: number; isActive: boolean };
 type Subject = { id: string; code: string; name: string; sortOrder: number; isActive: boolean };
 
 export function SettingsPage() {
-  const { token, user } = useAuth();
+  const { token, user, updateUser } = useAuth();
   const qc = useQueryClient();
-  const [totpSetup, setTotpSetup] = useState<{ qr: string; secret: string } | null>(null);
+  const [totpSetup, setTotpSetup] = useState<{ qr: string; secret: string; replacing?: boolean } | null>(null);
   const [code, setCode] = useState('');
+  const [replaceOpen, setReplaceOpen] = useState(false);
+  const [replaceForm, setReplaceForm] = useState({ password: '', code: '' });
+  const [disableOpen, setDisableOpen] = useState(false);
+  const [disableForm, setDisableForm] = useState({ password: '', code: '' });
   const [gradeOpen, setGradeOpen] = useState(false);
   const [subjectOpen, setSubjectOpen] = useState(false);
   const [editingGrade, setEditingGrade] = useState<Grade | null>(null);
   const [editingSubject, setEditingSubject] = useState<Subject | null>(null);
   const [gradeForm, setGradeForm] = useState({ label: '', level: 5 });
   const [subjectForm, setSubjectForm] = useState({ code: '', name: '', sortOrder: 1 });
+  const [deactivateGrade, setDeactivateGrade] = useState<Grade | null>(null);
+  const [deactivateSubject, setDeactivateSubject] = useState<Subject | null>(null);
+
+  // Keep local session in sync with server MFA status (fixes stale “Setup” after enable).
+  useEffect(() => {
+    if (!token) return;
+    void api<{ user: { totpEnabled?: boolean } }>('/api/auth/me', { token })
+      .then((data) => {
+        if (typeof data.user.totpEnabled === 'boolean') {
+          updateUser({ totpEnabled: data.user.totpEnabled });
+        }
+      })
+      .catch(() => {
+        // ignore — layout auth guard handles session loss
+      });
+  }, [token, updateUser]);
 
   const grades = useQuery({
     queryKey: ['grades'],
@@ -40,23 +61,72 @@ export function SettingsPage() {
   });
 
   const setupTotp = useMutation({
-    mutationFn: () => api<{ qr: string; secret: string }>('/api/auth/admin/totp/setup', { method: 'POST', token }),
+    mutationFn: (body?: { password?: string; code?: string }) =>
+      api<{ qr: string; secret: string; replacing?: boolean }>('/api/auth/admin/totp/setup', {
+        method: 'POST',
+        token,
+        body: JSON.stringify(body ?? {}),
+      }),
     onSuccess: (data) => {
       setTotpSetup(data);
-      toast.success('Scan the QR code, then enter a code to enable 2FA');
+      setReplaceOpen(false);
+      setReplaceForm({ password: '', code: '' });
+      toast.success(
+        data.replacing
+          ? 'Scan the new QR code. Your current authenticator stays active until you confirm.'
+          : 'Scan the QR code, then enter a code to enable 2FA',
+      );
     },
-    onError: (e: Error) => toast.error(e.message || 'Setup failed'),
+    onError: (e: Error) => {
+      if (e instanceof ApiError && e.code === 'TOTP_REPLACE_REQUIRED') {
+        setReplaceOpen(true);
+        return;
+      }
+      toast.error(e.message || 'Setup failed');
+    },
   });
 
   const enableTotp = useMutation({
     mutationFn: () =>
-      api('/api/auth/admin/totp/enable', { method: 'POST', token, body: JSON.stringify({ code }) }),
-    onSuccess: () => {
+      api<{ totpEnabled: boolean }>('/api/auth/admin/totp/enable', {
+        method: 'POST',
+        token,
+        body: JSON.stringify({ code }),
+      }),
+    onSuccess: (data) => {
       setTotpSetup(null);
       setCode('');
+      updateUser({ totpEnabled: data.totpEnabled ?? true });
       toast.success('Authenticator enabled');
     },
     onError: (e: Error) => toast.error(e.message || 'Invalid code'),
+  });
+
+  const cancelSetup = useMutation({
+    mutationFn: () => api('/api/auth/admin/totp/setup/cancel', { method: 'POST', token }),
+    onSuccess: () => {
+      setTotpSetup(null);
+      setCode('');
+      toast.message('Pending authenticator setup cancelled');
+    },
+    onError: (e: Error) => toast.error(e.message || 'Cancel failed'),
+  });
+
+  const disableTotp = useMutation({
+    mutationFn: () =>
+      api<{ totpEnabled: boolean }>('/api/auth/admin/totp/disable', {
+        method: 'POST',
+        token,
+        body: JSON.stringify(disableForm),
+      }),
+    onSuccess: () => {
+      setDisableOpen(false);
+      setDisableForm({ password: '', code: '' });
+      setTotpSetup(null);
+      updateUser({ totpEnabled: false });
+      toast.success('Authenticator disabled');
+    },
+    onError: (e: Error) => toast.error(e.message || 'Disable failed'),
   });
 
   const saveGrade = useMutation({
@@ -93,6 +163,7 @@ export function SettingsPage() {
     onSuccess: () => {
       toast.success('Grade updated');
       qc.invalidateQueries({ queryKey: ['grades'] });
+      setDeactivateGrade(null);
     },
     onError: (e: Error) => toast.error(e.message || 'Update failed'),
   });
@@ -135,6 +206,7 @@ export function SettingsPage() {
     onSuccess: () => {
       toast.success('Subject updated');
       qc.invalidateQueries({ queryKey: ['subjects'] });
+      setDeactivateSubject(null);
     },
     onError: (e: Error) => toast.error(e.message || 'Update failed'),
   });
@@ -172,27 +244,172 @@ export function SettingsPage() {
         <CardHeader>
           <CardTitle>Authenticator (2FA)</CardTitle>
           <CardDescription>
-            Current: {user?.totpEnabled ? 'Enabled' : 'Disabled'} · {user?.email}
+            {user?.email} · pending setups never disable your current authenticator until confirmed.
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-4">
-          <Button size="sm" onClick={() => setupTotp.mutate()} disabled={setupTotp.isPending}>
-            {setupTotp.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
-            Setup authenticator
-          </Button>
-          {totpSetup ? (
-            <div className="space-y-3 rounded-lg border border-border p-4">
-              <img src={totpSetup.qr} alt="TOTP QR" className="h-40 w-40 rounded-lg border border-border bg-white" />
-              <p className="text-xs text-muted-foreground">Secret: {totpSetup.secret}</p>
-              <Input placeholder="Enter code to enable" value={code} onChange={(e) => setCode(e.target.value)} />
-              <Button size="sm" onClick={() => enableTotp.mutate()} disabled={enableTotp.isPending || code.length < 6}>
-                {enableTotp.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
-                Enable 2FA
+          <div className="flex flex-wrap items-center gap-2">
+            <Badge tone={user?.totpEnabled ? 'success' : 'danger'}>
+              {user?.totpEnabled ? 'Enabled' : 'Disabled'}
+            </Badge>
+            {!user?.totpEnabled && !totpSetup ? (
+              <Button size="sm" onClick={() => setupTotp.mutate({})} disabled={setupTotp.isPending}>
+                {setupTotp.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Shield className="h-4 w-4" />}
+                Setup authenticator
               </Button>
+            ) : null}
+            {user?.totpEnabled && !totpSetup ? (
+              <>
+                <Button size="sm" variant="outline" onClick={() => setReplaceOpen(true)} disabled={setupTotp.isPending}>
+                  <RefreshCw className="h-4 w-4" />
+                  Replace authenticator
+                </Button>
+                <Button size="sm" variant="destructive" onClick={() => setDisableOpen(true)}>
+                  <ShieldOff className="h-4 w-4" />
+                  Disable 2FA
+                </Button>
+              </>
+            ) : null}
+          </div>
+
+          {totpSetup ? (
+            <div className="space-y-3 rounded-lg border border-border bg-muted/20 p-4">
+              {totpSetup.replacing ? (
+                <p className="text-sm text-muted-foreground">
+                  Your current authenticator remains active. Confirm the new app below to switch.
+                </p>
+              ) : null}
+              <img src={totpSetup.qr} alt="TOTP QR" className="h-40 w-40 rounded-lg border border-border bg-white" />
+              <p className="break-all text-xs text-muted-foreground">Secret: {totpSetup.secret}</p>
+              <div className="space-y-2">
+                <Label>Code from authenticator</Label>
+                <Input
+                  placeholder="6-digit code"
+                  value={code}
+                  onChange={(e) => setCode(e.target.value.replace(/\s/g, ''))}
+                  inputMode="numeric"
+                  autoComplete="one-time-code"
+                />
+              </div>
+              <div className="flex flex-wrap gap-2">
+                <Button size="sm" onClick={() => enableTotp.mutate()} disabled={enableTotp.isPending || code.length < 6}>
+                  {enableTotp.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : <CheckCircle2 className="h-4 w-4" />}
+                  {totpSetup.replacing ? 'Confirm new authenticator' : 'Enable 2FA'}
+                </Button>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => cancelSetup.mutate()}
+                  disabled={cancelSetup.isPending}
+                >
+                  Cancel
+                </Button>
+              </div>
             </div>
           ) : null}
         </CardContent>
       </Card>
+
+      <Sheet open={replaceOpen} onOpenChange={setReplaceOpen}>
+        <SheetContent>
+          <SheetHeader>
+            <SheetTitle>Replace authenticator</SheetTitle>
+          </SheetHeader>
+          <form
+            className="flex min-h-0 flex-1 flex-col"
+            onSubmit={(e: FormEvent) => {
+              e.preventDefault();
+              setupTotp.mutate(replaceForm);
+            }}
+          >
+            <SheetBody className="space-y-4">
+              <p className="text-sm text-muted-foreground">
+                Confirm your password and a code from your <span className="font-medium text-foreground">current</span>{' '}
+                authenticator. The active secret is not removed until the new one is verified.
+              </p>
+              <div className="space-y-2">
+                <Label>Password</Label>
+                <Input
+                  required
+                  type="password"
+                  value={replaceForm.password}
+                  onChange={(e) => setReplaceForm({ ...replaceForm, password: e.target.value })}
+                  autoComplete="current-password"
+                />
+              </div>
+              <div className="space-y-2">
+                <Label>Current authenticator code</Label>
+                <Input
+                  required
+                  value={replaceForm.code}
+                  onChange={(e) => setReplaceForm({ ...replaceForm, code: e.target.value.replace(/\s/g, '') })}
+                  inputMode="numeric"
+                  autoComplete="one-time-code"
+                />
+              </div>
+            </SheetBody>
+            <SheetFooter>
+              <Button type="button" variant="outline" onClick={() => setReplaceOpen(false)}>
+                Cancel
+              </Button>
+              <Button type="submit" disabled={setupTotp.isPending}>
+                {setupTotp.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : <RefreshCw className="h-4 w-4" />}
+                Continue
+              </Button>
+            </SheetFooter>
+          </form>
+        </SheetContent>
+      </Sheet>
+
+      <Sheet open={disableOpen} onOpenChange={setDisableOpen}>
+        <SheetContent>
+          <SheetHeader>
+            <SheetTitle>Disable authenticator</SheetTitle>
+          </SheetHeader>
+          <form
+            className="flex min-h-0 flex-1 flex-col"
+            onSubmit={(e: FormEvent) => {
+              e.preventDefault();
+              disableTotp.mutate();
+            }}
+          >
+            <SheetBody className="space-y-4">
+              <p className="text-sm text-muted-foreground">
+                Enter your password and a current authenticator code to turn off 2FA.
+              </p>
+              <div className="space-y-2">
+                <Label>Password</Label>
+                <Input
+                  required
+                  type="password"
+                  value={disableForm.password}
+                  onChange={(e) => setDisableForm({ ...disableForm, password: e.target.value })}
+                  autoComplete="current-password"
+                />
+              </div>
+              <div className="space-y-2">
+                <Label>Authenticator code</Label>
+                <Input
+                  required
+                  value={disableForm.code}
+                  onChange={(e) => setDisableForm({ ...disableForm, code: e.target.value.replace(/\s/g, '') })}
+                  inputMode="numeric"
+                  autoComplete="one-time-code"
+                />
+              </div>
+            </SheetBody>
+            <SheetFooter>
+              <Button type="button" variant="outline" onClick={() => setDisableOpen(false)}>
+                Cancel
+              </Button>
+              <Button type="submit" variant="destructive" disabled={disableTotp.isPending}>
+                {disableTotp.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : <ShieldOff className="h-4 w-4" />}
+                Disable 2FA
+              </Button>
+            </SheetFooter>
+          </form>
+        </SheetContent>
+      </Sheet>
 
       <div className="grid gap-6 lg:grid-cols-2">
         <Card>
@@ -223,9 +440,15 @@ export function SettingsPage() {
                     <div className="flex items-center gap-2">
                       <Badge tone={g.isActive ? 'success' : 'danger'}>{g.isActive ? 'Active' : 'Off'}</Badge>
                       <Button size="sm" variant="outline" onClick={() => openEditGrade(g)}>
+                        <Pencil className="h-4 w-4" />
                         Edit
                       </Button>
-                      <Button size="sm" variant="ghost" onClick={() => toggleGrade.mutate(g)}>
+                      <Button
+                        size="sm"
+                        variant={g.isActive ? 'destructive' : 'secondary'}
+                        onClick={() => (g.isActive ? setDeactivateGrade(g) : toggleGrade.mutate(g))}
+                      >
+                        {g.isActive ? <PowerOff className="h-4 w-4" /> : <Power className="h-4 w-4" />}
                         {g.isActive ? 'Deactivate' : 'Activate'}
                       </Button>
                     </div>
@@ -268,9 +491,15 @@ export function SettingsPage() {
                     <div className="flex items-center gap-2">
                       <Badge tone={s.isActive ? 'success' : 'danger'}>{s.isActive ? 'Active' : 'Off'}</Badge>
                       <Button size="sm" variant="outline" onClick={() => openEditSubject(s)}>
+                        <Pencil className="h-4 w-4" />
                         Edit
                       </Button>
-                      <Button size="sm" variant="ghost" onClick={() => toggleSubject.mutate(s)}>
+                      <Button
+                        size="sm"
+                        variant={s.isActive ? 'destructive' : 'secondary'}
+                        onClick={() => (s.isActive ? setDeactivateSubject(s) : toggleSubject.mutate(s))}
+                      >
+                        {s.isActive ? <PowerOff className="h-4 w-4" /> : <Power className="h-4 w-4" />}
                         {s.isActive ? 'Deactivate' : 'Activate'}
                       </Button>
                     </div>
@@ -300,6 +529,7 @@ export function SettingsPage() {
             <SheetTitle>{editingGrade ? 'Edit grade' : 'Add grade'}</SheetTitle>
           </SheetHeader>
           <form
+            className="flex min-h-0 flex-1 flex-col"
             onSubmit={(e: FormEvent) => {
               e.preventDefault();
               saveGrade.mutate();
@@ -346,6 +576,7 @@ export function SettingsPage() {
             <SheetTitle>{editingSubject ? 'Edit subject' : 'Add subject'}</SheetTitle>
           </SheetHeader>
           <form
+            className="flex min-h-0 flex-1 flex-col"
             onSubmit={(e: FormEvent) => {
               e.preventDefault();
               saveSubject.mutate();
@@ -394,6 +625,27 @@ export function SettingsPage() {
           </form>
         </SheetContent>
       </Sheet>
+
+      <ConfirmDialog
+        open={!!deactivateGrade}
+        onOpenChange={(v) => !v && setDeactivateGrade(null)}
+        title="Deactivate grade?"
+        description={`“${deactivateGrade?.label ?? ''}” will be hidden from new student/assessment forms. Existing records stay linked.`}
+        confirmLabel="Deactivate"
+        variant="destructive"
+        loading={toggleGrade.isPending}
+        onConfirm={() => deactivateGrade && toggleGrade.mutate(deactivateGrade)}
+      />
+      <ConfirmDialog
+        open={!!deactivateSubject}
+        onOpenChange={(v) => !v && setDeactivateSubject(null)}
+        title="Deactivate subject?"
+        description={`“${deactivateSubject?.name ?? ''}” will be hidden from new assessment rounds. Existing links remain.`}
+        confirmLabel="Deactivate"
+        variant="destructive"
+        loading={toggleSubject.isPending}
+        onConfirm={() => deactivateSubject && toggleSubject.mutate(deactivateSubject)}
+      />
     </div>
   );
 }

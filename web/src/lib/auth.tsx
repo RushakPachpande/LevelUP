@@ -19,6 +19,7 @@ type AuthUser = {
   registrationId?: string;
   totpEnabled?: boolean;
   schoolId?: string | null;
+  avatarUrl?: string | null;
   grade?: { id: string; label: string; level: number };
   school?: { id: string; name: string };
 };
@@ -35,6 +36,7 @@ type AuthState = {
   ) => Promise<{ requiresForce?: boolean; totpRequired?: boolean }>;
   logout: () => Promise<void>;
   setSession: (token: string, user: AuthUser) => void;
+  updateUser: (patch: Partial<AuthUser>) => void;
 };
 
 const AuthContext = createContext<AuthState | null>(null);
@@ -62,6 +64,23 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setToken(nextToken);
     setUser(nextUser);
     localStorage.setItem(STORAGE_KEY, JSON.stringify({ token: nextToken, user: nextUser }));
+  }, []);
+
+  const updateUser = useCallback((patch: Partial<AuthUser>) => {
+    setUser((prev) => {
+      if (!prev) return prev;
+      const next = { ...prev, ...patch };
+      const raw = localStorage.getItem(STORAGE_KEY);
+      if (raw) {
+        try {
+          const parsed = JSON.parse(raw) as { token: string; user: AuthUser };
+          localStorage.setItem(STORAGE_KEY, JSON.stringify({ token: parsed.token, user: next }));
+        } catch {
+          // ignore
+        }
+      }
+      return next;
+    });
   }, []);
 
   const clearLocal = useCallback(() => {
@@ -138,8 +157,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   );
 
   const value = useMemo(
-    () => ({ token, user, loginStudent, loginAdmin, logout, setSession }),
-    [token, user, loginStudent, loginAdmin, logout, setSession],
+    () => ({ token, user, loginStudent, loginAdmin, logout, setSession, updateUser }),
+    [token, user, loginStudent, loginAdmin, logout, setSession, updateUser],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

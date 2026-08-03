@@ -6,7 +6,7 @@ import { validateBody } from '../../middleware/validate.js';
 import { AuthedRequest, requireAuth, requireStudent } from '../../middleware/auth.js';
 import { scoreObjective, scoreWithOpenRouter } from '../../lib/scoring.js';
 import { env } from '../../config/env.js';
-import { createNotification } from '../../lib/notifications.js';
+import { createNotification, notifySchoolAdmins } from '../../lib/notifications.js';
 
 export const attemptsRouter = Router();
 
@@ -149,6 +149,14 @@ attemptsRouter.post(
         return res.json({ attemptId: existing.id, resumed: true });
       }
 
+      const now = new Date();
+      if (assessment.startsAt && assessment.startsAt > now) {
+        throw new AppError(403, 'The assessment has not started yet.', 'ASSESSMENT_NOT_STARTED');
+      }
+      if (assessment.endsAt && assessment.endsAt < now) {
+        throw new AppError(403, 'The assessment window has ended.', 'ASSESSMENT_ENDED');
+      }
+
       const idx = assessment.subjects.findIndex((s) => s.subjectId === req.body.subjectId);
       if (idx > 0) {
         const prev = assessment.subjects[idx - 1];
@@ -166,6 +174,10 @@ attemptsRouter.post(
         }
       }
 
+      // Isolation: only this student's grade + the started subject (never cross-grade/subject).
+      if (assessment.gradeId !== student.gradeId) {
+        throw new AppError(403, 'Assessment grade mismatch');
+      }
       let questions = await prisma.question.findMany({
         where: {
           schoolId: student.schoolId,
@@ -174,7 +186,7 @@ attemptsRouter.post(
           status: 'active',
         },
       });
-      if (questions.length === 0) throw new AppError(400, 'No questions available');
+      if (questions.length === 0) throw new AppError(400, 'No questions available for this grade and subject');
       if (assessment.shuffleQuestions) questions = shuffle(questions);
       questions = questions.slice(0, assessment.questionsPerSubject);
       const questionOrder = questions.map((q) => q.id);
@@ -409,10 +421,8 @@ attemptsRouter.post(
         where: { id: req.params.attemptId, studentId: req.auth!.sub },
       });
       if (!attempt) throw new AppError(404, 'Attempt not found');
-      await createNotification({
+      await notifySchoolAdmins({
         schoolId: attempt.schoolId,
-        targetType: 'user',
-        targetId: (await prisma.user.findFirst({ where: { schoolId: attempt.schoolId } }))?.id ?? req.auth!.sub,
         type: 'anti_cheat',
         title: `Student event: ${req.body.type}`,
         body: `Attempt ${attempt.id}`,
@@ -466,6 +476,14 @@ async function finalizeAttempt(attemptId: string, autoSubmitted: boolean) {
     body: `${attempt.subject.name} has been submitted.`,
   });
 
+  await notifySchoolAdmins({
+    schoolId: attempt.schoolId,
+    type: 'assessment_submitted',
+    title: `${attempt.student.name} submitted ${attempt.subject.name}`,
+    body: autoSubmitted ? 'Auto-submitted when time expired.' : 'Subject attempt submitted.',
+    payload: { attemptId: attempt.id, studentId: attempt.studentId },
+  });
+
   const allSubjects = await prisma.assessmentSubject.findMany({
     where: { assessmentId: attempt.assessmentId },
   });
@@ -489,6 +507,13 @@ async function finalizeAttempt(attemptId: string, autoSubmitted: boolean) {
       type: 'assessment_completed',
       title: 'Assessment completed',
       body: 'You have completed all subjects. Thank you!',
+    });
+    await notifySchoolAdmins({
+      schoolId: attempt.schoolId,
+      type: 'assessment_completed',
+      title: `${attempt.student.name} completed the assessment`,
+      body: attempt.assessment.name,
+      payload: { studentId: attempt.studentId, assessmentId: attempt.assessmentId },
     });
   }
 }

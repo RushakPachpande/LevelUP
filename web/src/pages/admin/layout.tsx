@@ -1,29 +1,46 @@
-import { useState } from 'react';
+import { useRef, useState, type FormEvent } from 'react';
 import { Link, Navigate, Outlet, useLocation } from 'react-router-dom';
 import { motion } from 'framer-motion';
 import {
   ClipboardList,
-  FileQuestion,
+  ImagePlus,
+  KeyRound,
   LayoutDashboard,
+  Loader2,
   LogOut,
   Menu,
   Settings,
+  Shield,
+  Trash2,
   Users,
   BookOpenCheck,
 } from 'lucide-react';
+import { toast } from 'sonner';
+import { API_URL, api } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import { cn } from '@/lib/utils';
+import { Avatar } from '@/components/ui/avatar';
 import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
 import { Separator } from '@/components/ui/separator';
-import { Sheet, SheetBody, SheetContent, SheetHeader, SheetTitle } from '@/components/ui/sheet';
+import { Sheet, SheetBody, SheetContent, SheetFooter, SheetHeader, SheetTitle } from '@/components/ui/sheet';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu';
 import { NotificationBell } from '@/components/notification-bell';
 import { ThemeToggle } from '@/components/theme-toggle';
+import { ConfirmDialog } from '@/components/confirm-dialog';
+import { UPLOAD_LIMITS, assertFileSize, formatMb } from '@/lib/upload-limits';
 
 const links = [
   { to: '/admin', label: 'Dashboard', icon: LayoutDashboard, end: true },
   { to: '/admin/students', label: 'Students', icon: Users },
-  { to: '/admin/questions', label: 'Questions', icon: FileQuestion },
   { to: '/admin/assessments', label: 'Assessments', icon: BookOpenCheck },
+  { to: '/admin/users', label: 'Users', icon: Shield },
   { to: '/admin/reports', label: 'Reports', icon: ClipboardList },
   { to: '/admin/settings', label: 'Settings', icon: Settings },
 ];
@@ -64,12 +81,86 @@ function NavLinks({ onNavigate }: { onNavigate?: () => void }) {
 }
 
 export function AdminLayout() {
-  const { user, logout } = useAuth();
+  const { user, token, logout, updateUser } = useAuth();
   const [mobileOpen, setMobileOpen] = useState(false);
+  const [logoutOpen, setLogoutOpen] = useState(false);
+  const [loggingOut, setLoggingOut] = useState(false);
+  const [passwordOpen, setPasswordOpen] = useState(false);
+  const [passwordForm, setPasswordForm] = useState({ currentPassword: '', newPassword: '' });
+  const [passwordSaving, setPasswordSaving] = useState(false);
+  const [avatarBusy, setAvatarBusy] = useState(false);
+  const avatarInputRef = useRef<HTMLInputElement>(null);
   const loc = useLocation();
   const current = links.find((l) => (l.end ? loc.pathname === l.to : loc.pathname.startsWith(l.to)));
 
   if (!user || user.role === 'student') return <Navigate to="/admin/login" replace />;
+
+  async function confirmLogout() {
+    setLoggingOut(true);
+    try {
+      await logout();
+    } finally {
+      setLoggingOut(false);
+      setLogoutOpen(false);
+    }
+  }
+
+  async function onChangePassword(e: FormEvent) {
+    e.preventDefault();
+    setPasswordSaving(true);
+    try {
+      await api('/api/users/me/change-password', {
+        method: 'POST',
+        token,
+        body: JSON.stringify(passwordForm),
+      });
+      toast.success('Password updated');
+      setPasswordOpen(false);
+      setPasswordForm({ currentPassword: '', newPassword: '' });
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Failed to change password');
+    } finally {
+      setPasswordSaving(false);
+    }
+  }
+
+  async function onAvatarFile(file: File) {
+    setAvatarBusy(true);
+    try {
+      assertFileSize(file, UPLOAD_LIMITS.avatarBytes, 'Avatar');
+      const fd = new FormData();
+      fd.append('file', file);
+      const res = await fetch(`${API_URL}/api/users/me/avatar`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}` },
+        body: fd,
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Upload failed');
+      updateUser({ avatarUrl: data.user.avatarUrl, name: data.user.name });
+      toast.success('Avatar updated');
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Upload failed');
+    } finally {
+      setAvatarBusy(false);
+    }
+  }
+
+  async function clearAvatar() {
+    setAvatarBusy(true);
+    try {
+      const data = await api<{ user: { avatarUrl: string | null; name: string } }>('/api/users/me/avatar', {
+        method: 'DELETE',
+        token,
+      });
+      updateUser({ avatarUrl: data.user.avatarUrl });
+      toast.success('Avatar removed');
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Failed to remove avatar');
+    } finally {
+      setAvatarBusy(false);
+    }
+  }
 
   return (
     <div className="min-h-svh md:grid md:grid-cols-[260px_1fr]">
@@ -82,12 +173,6 @@ export function AdminLayout() {
         <Separator />
         <div className="flex-1 px-3 py-4">
           <NavLinks />
-        </div>
-        <div className="border-t border-border p-4">
-          <Button variant="outline" className="w-full justify-start" onClick={logout}>
-            <LogOut className="h-4 w-4" />
-            Log out
-          </Button>
         </div>
       </aside>
 
@@ -105,10 +190,69 @@ export function AdminLayout() {
           <div className="flex items-center gap-2">
             <ThemeToggle />
             <NotificationBell />
-            <div className="hidden rounded-lg border border-border bg-secondary/60 px-3 py-1.5 text-right sm:block">
-              <p className="text-xs font-medium">{user.name}</p>
-              <p className="text-[11px] text-muted-foreground">{user.role.replace('_', ' ')}</p>
-            </div>
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <button
+                  type="button"
+                  className="flex items-center gap-2 rounded-lg border border-border bg-secondary/60 py-1 pl-1 pr-2 text-left transition-colors hover:bg-accent"
+                >
+                  <Avatar name={user.name} src={user.avatarUrl} size="sm" />
+                  <span className="hidden sm:block">
+                    <span className="block text-xs font-medium leading-tight">{user.name}</span>
+                    <span className="block text-[11px] text-muted-foreground">Admin</span>
+                  </span>
+                </button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="w-52">
+                <DropdownMenuItem
+                  onSelect={() => avatarInputRef.current?.click()}
+                  disabled={avatarBusy}
+                >
+                  <ImagePlus className="mr-2 h-4 w-4" />
+                  {user.avatarUrl ? 'Change photo' : 'Upload photo'}
+                  <span className="ml-auto pl-2 text-[10px] text-muted-foreground">
+                    max {formatMb(UPLOAD_LIMITS.avatarBytes)}
+                  </span>
+                </DropdownMenuItem>
+                {user.avatarUrl ? (
+                  <DropdownMenuItem onSelect={() => clearAvatar()} disabled={avatarBusy}>
+                    <Trash2 className="mr-2 h-4 w-4 text-destructive" />
+                    Remove photo
+                  </DropdownMenuItem>
+                ) : null}
+                <DropdownMenuItem onSelect={() => setPasswordOpen(true)}>
+                  <KeyRound className="mr-2 h-4 w-4" />
+                  Change password
+                </DropdownMenuItem>
+                <DropdownMenuItem
+                  className="text-destructive focus:text-destructive"
+                  onSelect={() => setLogoutOpen(true)}
+                >
+                  <LogOut className="mr-2 h-4 w-4" />
+                  Log out
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+            <Button
+              variant="outline"
+              size="icon"
+              className="hidden sm:inline-flex"
+              title="Log out"
+              onClick={() => setLogoutOpen(true)}
+            >
+              <LogOut className="h-4 w-4" />
+            </Button>
+            <input
+              ref={avatarInputRef}
+              type="file"
+              accept="image/*"
+              className="hidden"
+              onChange={(e) => {
+                const file = e.target.files?.[0];
+                e.target.value = '';
+                if (file) void onAvatarFile(file);
+              }}
+            />
           </div>
         </header>
 
@@ -124,13 +268,73 @@ export function AdminLayout() {
           </SheetHeader>
           <SheetBody>
             <NavLinks onNavigate={() => setMobileOpen(false)} />
-            <Button variant="outline" className="mt-6 w-full" onClick={logout}>
+            <Button
+              variant="destructive"
+              className="mt-6 w-full"
+              onClick={() => {
+                setMobileOpen(false);
+                setLogoutOpen(true);
+              }}
+            >
               <LogOut className="h-4 w-4" />
               Log out
             </Button>
           </SheetBody>
         </SheetContent>
       </Sheet>
+
+      <Sheet open={passwordOpen} onOpenChange={setPasswordOpen}>
+        <SheetContent>
+          <SheetHeader>
+            <SheetTitle>Change password</SheetTitle>
+          </SheetHeader>
+          <form className="flex min-h-0 flex-1 flex-col" onSubmit={onChangePassword}>
+            <SheetBody className="space-y-4">
+              <div className="space-y-2">
+                <Label>Current password</Label>
+                <Input
+                  required
+                  type="password"
+                  value={passwordForm.currentPassword}
+                  onChange={(e) => setPasswordForm({ ...passwordForm, currentPassword: e.target.value })}
+                  autoComplete="current-password"
+                />
+              </div>
+              <div className="space-y-2">
+                <Label>New password</Label>
+                <Input
+                  required
+                  type="password"
+                  minLength={8}
+                  value={passwordForm.newPassword}
+                  onChange={(e) => setPasswordForm({ ...passwordForm, newPassword: e.target.value })}
+                  autoComplete="new-password"
+                />
+              </div>
+            </SheetBody>
+            <SheetFooter>
+              <Button type="button" variant="outline" onClick={() => setPasswordOpen(false)}>
+                Cancel
+              </Button>
+              <Button type="submit" disabled={passwordSaving}>
+                {passwordSaving ? <Loader2 className="h-4 w-4 animate-spin" /> : <KeyRound className="h-4 w-4" />}
+                Save
+              </Button>
+            </SheetFooter>
+          </form>
+        </SheetContent>
+      </Sheet>
+
+      <ConfirmDialog
+        open={logoutOpen}
+        onOpenChange={setLogoutOpen}
+        title="Log out?"
+        description="You will need to sign in again to manage the admin panel."
+        confirmLabel="Log out"
+        variant="destructive"
+        loading={loggingOut}
+        onConfirm={confirmLogout}
+      />
     </div>
   );
 }

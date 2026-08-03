@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Loader2, Pencil, Plus, Power, PowerOff } from 'lucide-react';
+import { Eye, Loader2, Pencil, Plus, Power, PowerOff } from 'lucide-react';
 import { toast } from 'sonner';
 import { api } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
@@ -12,6 +13,8 @@ import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
 import { Badge } from '@/components/ui/badge';
 import { Sheet, SheetBody, SheetContent, SheetFooter, SheetHeader, SheetTitle } from '@/components/ui/sheet';
+import { DateTimePicker } from '@/components/ui/date-time-picker';
+import { ConfirmDialog } from '@/components/confirm-dialog';
 
 type Assessment = {
   id: string;
@@ -64,13 +67,6 @@ const emptyForm: FormState = {
   subjectIds: [],
 };
 
-function toLocalInput(iso?: string | null) {
-  if (!iso) return '';
-  const d = new Date(iso);
-  const pad = (n: number) => String(n).padStart(2, '0');
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
-}
-
 function statusTone(status: string): 'success' | 'warn' | 'danger' | 'default' {
   if (status === 'published') return 'success';
   if (status === 'draft') return 'warn';
@@ -80,10 +76,16 @@ function statusTone(status: string): 'success' | 'warn' | 'danger' | 'default' {
 
 export function AssessmentsPage() {
   const { token } = useAuth();
+  const nav = useNavigate();
   const qc = useQueryClient();
   const [open, setOpen] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [form, setForm] = useState<FormState>(emptyForm);
+  const [statusConfirm, setStatusConfirm] = useState<{
+    id: string;
+    action: 'publish' | 'close';
+    label: string;
+  } | null>(null);
 
   const grades = useQuery({
     queryKey: ['grades'],
@@ -146,8 +148,8 @@ export function AssessmentsPage() {
         shuffleOptions: a.shuffleOptions,
         showScoresToStudent: a.showScoresToStudent,
         instructions: a.instructions ?? '',
-        startsAt: toLocalInput(a.startsAt),
-        endsAt: toLocalInput(a.endsAt),
+        startsAt: a.startsAt ?? '',
+        endsAt: a.endsAt ?? '',
         subjectIds: a.subjects.map((s) => s.subjectId || s.subject.id),
       });
     } catch {
@@ -196,6 +198,7 @@ export function AssessmentsPage() {
     onSuccess: (_, vars) => {
       toast.success(vars.action === 'publish' ? 'Assessment published / reopened' : 'Assessment closed');
       qc.invalidateQueries({ queryKey: ['assessments'] });
+      setStatusConfirm(null);
     },
     onError: (e: Error) => toast.error(e.message || 'Action failed'),
   });
@@ -240,19 +243,36 @@ export function AssessmentsPage() {
         key: 'actions',
         header: 'Actions',
         cell: (a) => (
-          <div className="flex flex-wrap gap-1" onClick={(e) => e.stopPropagation()}>
+          <div className="flex flex-wrap gap-2" onClick={(e) => e.stopPropagation()}>
+            <Button size="sm" variant="outline" onClick={() => nav(`/admin/assessments/${a.id}`)}>
+              <Eye className="h-3.5 w-3.5" />
+              Open
+            </Button>
             <Button size="sm" variant="outline" onClick={() => openEdit(a.id)}>
               <Pencil className="h-3.5 w-3.5" />
               Edit
             </Button>
             {a.status === 'draft' || a.status === 'closed' ? (
-              <Button size="sm" onClick={() => statusMut.mutate({ id: a.id, action: 'publish' })}>
+              <Button
+                size="sm"
+                onClick={() =>
+                  setStatusConfirm({
+                    id: a.id,
+                    action: 'publish',
+                    label: a.status === 'closed' ? 'Republish' : 'Publish',
+                  })
+                }
+              >
                 <Power className="h-3.5 w-3.5" />
                 {a.status === 'closed' ? 'Republish' : 'Publish'}
               </Button>
             ) : null}
             {a.status === 'published' ? (
-              <Button size="sm" variant="secondary" onClick={() => statusMut.mutate({ id: a.id, action: 'close' })}>
+              <Button
+                size="sm"
+                variant="destructive"
+                onClick={() => setStatusConfirm({ id: a.id, action: 'close', label: 'Close' })}
+              >
                 <PowerOff className="h-3.5 w-3.5" />
                 Close
               </Button>
@@ -261,7 +281,7 @@ export function AssessmentsPage() {
         ),
       },
     ],
-    [statusMut],
+    [statusMut, nav],
   );
 
   function toggleSubject(id: string) {
@@ -296,6 +316,7 @@ export function AssessmentsPage() {
           loading={assessments.isPending}
           emptyTitle="No assessments yet"
           emptyDescription="Create your first assessment for a grade."
+          onRowClick={(a) => nav(`/admin/assessments/${a.id}`)}
           emptyAction={
             <Button onClick={openCreate}>
               <Plus className="h-4 w-4" />
@@ -310,6 +331,7 @@ export function AssessmentsPage() {
           <SheetHeader>
             <SheetTitle>{editingId ? 'Edit assessment' : 'Create assessment'}</SheetTitle>
           </SheetHeader>
+          <div className="flex min-h-0 flex-1 flex-col">
           <SheetBody className="space-y-4">
             <div className="space-y-2">
               <Label>Name</Label>
@@ -363,13 +385,21 @@ export function AssessmentsPage() {
                   onChange={(e) => setForm({ ...form, passingScore: Number(e.target.value) })}
                 />
               </div>
-              <div className="space-y-2">
+              <div className="space-y-2 sm:col-span-2">
                 <Label>Starts at</Label>
-                <Input type="datetime-local" value={form.startsAt} onChange={(e) => setForm({ ...form, startsAt: e.target.value })} />
+                <DateTimePicker
+                  value={form.startsAt ? new Date(form.startsAt) : null}
+                  onChange={(d) => setForm({ ...form, startsAt: d ? d.toISOString() : '' })}
+                  placeholder="Optional start date & time"
+                />
               </div>
-              <div className="space-y-2">
+              <div className="space-y-2 sm:col-span-2">
                 <Label>Ends at</Label>
-                <Input type="datetime-local" value={form.endsAt} onChange={(e) => setForm({ ...form, endsAt: e.target.value })} />
+                <DateTimePicker
+                  value={form.endsAt ? new Date(form.endsAt) : null}
+                  onChange={(d) => setForm({ ...form, endsAt: d ? d.toISOString() : '' })}
+                  placeholder="Optional end date & time"
+                />
               </div>
             </div>
             <div className="space-y-2">
@@ -418,8 +448,26 @@ export function AssessmentsPage() {
               {editingId ? 'Save changes' : 'Create'}
             </Button>
           </SheetFooter>
+          </div>
         </SheetContent>
       </Sheet>
+
+      <ConfirmDialog
+        open={!!statusConfirm}
+        onOpenChange={(v) => !v && setStatusConfirm(null)}
+        title={`${statusConfirm?.label ?? 'Confirm'} assessment?`}
+        description={
+          statusConfirm?.action === 'close'
+            ? 'Students will no longer be able to start this assessment.'
+            : 'Students in this grade will be able to take the assessment once published.'
+        }
+        confirmLabel={statusConfirm?.label ?? 'Confirm'}
+        variant={statusConfirm?.action === 'close' ? 'destructive' : 'default'}
+        loading={statusMut.isPending}
+        onConfirm={() => {
+          if (statusConfirm) statusMut.mutate({ id: statusConfirm.id, action: statusConfirm.action });
+        }}
+      />
     </div>
   );
 }

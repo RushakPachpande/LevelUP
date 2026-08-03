@@ -1,0 +1,217 @@
+import { Router } from 'express';
+import { z } from 'zod';
+import bcrypt from 'bcryptjs';
+import multer from 'multer';
+import { prisma } from '../../lib/prisma.js';
+import { AppError } from '../../lib/errors.js';
+import { validateBody } from '../../middleware/validate.js';
+import { AuthedRequest, requireAuth, requireAdmin } from '../../middleware/auth.js';
+import { getDefaultSchoolId } from '../../lib/default-school.js';
+import { keyFromUploadUrl, storage } from '../../lib/storage.js';
+import { UPLOAD_LIMITS } from '../../lib/upload-limits.js';
+
+const upload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: UPLOAD_LIMITS.avatarBytes },
+  fileFilter: (_req, file, cb) => {
+    if (!file.mimetype.startsWith('image/')) {
+      cb(new Error('Only image uploads are allowed'));
+      return;
+    }
+    cb(null, true);
+  },
+});
+
+export const usersRouter = Router();
+
+usersRouter.use(requireAuth, requireAdmin);
+
+const adminSelect = {
+  id: true,
+  email: true,
+  name: true,
+  role: true,
+  isActive: true,
+  lastLoginAt: true,
+  avatarUrl: true,
+  createdAt: true,
+} as const;
+
+const createSchema = z.object({
+  email: z.string().email(),
+  name: z.string().min(1).max(120),
+  password: z.string().min(8).max(128),
+});
+
+const patchSchema = z.object({
+  name: z.string().min(1).max(120).optional(),
+  email: z.string().email().optional(),
+  isActive: z.boolean().optional(),
+});
+
+const resetPasswordSchema = z.object({
+  newPassword: z.string().min(8).max(128),
+});
+
+const changePasswordSchema = z.object({
+  currentPassword: z.string().min(1),
+  newPassword: z.string().min(8).max(128),
+});
+
+usersRouter.get('/', async (_req, res, next) => {
+  try {
+    const users = await prisma.user.findMany({
+      select: adminSelect,
+      orderBy: { createdAt: 'asc' },
+    });
+    res.json({ users });
+  } catch (err) {
+    next(err);
+  }
+});
+
+usersRouter.post('/', validateBody(createSchema), async (req: AuthedRequest, res, next) => {
+  try {
+    const data = req.body as z.infer<typeof createSchema>;
+    const email = data.email.trim().toLowerCase();
+    const existing = await prisma.user.findUnique({ where: { email } });
+    if (existing) throw new AppError(409, 'An admin with this email already exists');
+
+    const schoolId = req.auth!.schoolId ?? (await getDefaultSchoolId());
+    const passwordHash = await bcrypt.hash(data.password, 10);
+    const user = await prisma.user.create({
+      data: {
+        email,
+        name: data.name.trim(),
+        passwordHash,
+        role: 'admin',
+        schoolId,
+      },
+      select: adminSelect,
+    });
+    res.status(201).json({ user });
+  } catch (err) {
+    next(err);
+  }
+});
+
+usersRouter.post(
+  '/me/change-password',
+  validateBody(changePasswordSchema),
+  async (req: AuthedRequest, res, next) => {
+    try {
+      const { currentPassword, newPassword } = req.body as z.infer<typeof changePasswordSchema>;
+      const user = await prisma.user.findUnique({ where: { id: req.auth!.sub } });
+      if (!user) throw new AppError(401, 'Unauthorized');
+      const ok = await bcrypt.compare(currentPassword, user.passwordHash);
+      if (!ok) throw new AppError(401, 'Current password is incorrect');
+      const passwordHash = await bcrypt.hash(newPassword, 10);
+      await prisma.user.update({
+        where: { id: user.id },
+        data: { passwordHash },
+      });
+      res.json({ ok: true });
+    } catch (err) {
+      next(err);
+    }
+  },
+);
+
+usersRouter.post('/me/avatar', upload.single('file'), async (req: AuthedRequest, res, next) => {
+  try {
+    if (!req.file) throw new AppError(400, 'File required');
+    const userId = req.auth!.sub;
+    const user = await prisma.user.findUnique({ where: { id: userId } });
+    if (!user) throw new AppError(401, 'Unauthorized');
+
+    const saved = await storage.save(req.file.buffer, req.file.originalname, req.file.mimetype, {
+      subdir: `avatars/${userId}`,
+    });
+
+    const prevKey = keyFromUploadUrl(user.avatarUrl);
+    if (prevKey) await storage.delete(prevKey);
+
+    const updated = await prisma.user.update({
+      where: { id: userId },
+      data: { avatarUrl: saved.url },
+      select: adminSelect,
+    });
+    res.json({ user: updated, ...saved });
+  } catch (err) {
+    next(err);
+  }
+});
+
+usersRouter.delete('/me/avatar', async (req: AuthedRequest, res, next) => {
+  try {
+    const userId = req.auth!.sub;
+    const user = await prisma.user.findUnique({ where: { id: userId } });
+    if (!user) throw new AppError(401, 'Unauthorized');
+    const prevKey = keyFromUploadUrl(user.avatarUrl);
+    if (prevKey) await storage.delete(prevKey);
+    const updated = await prisma.user.update({
+      where: { id: userId },
+      data: { avatarUrl: null },
+      select: adminSelect,
+    });
+    res.json({ user: updated });
+  } catch (err) {
+    next(err);
+  }
+});
+
+usersRouter.patch('/:id', validateBody(patchSchema), async (req: AuthedRequest, res, next) => {
+  try {
+    const data = req.body as z.infer<typeof patchSchema>;
+    const existing = await prisma.user.findUnique({ where: { id: req.params.id } });
+    if (!existing) throw new AppError(404, 'User not found');
+
+    if (data.isActive === false && existing.id === req.auth!.sub) {
+      throw new AppError(400, 'You cannot deactivate your own account');
+    }
+
+    let email: string | undefined;
+    if (data.email !== undefined) {
+      email = data.email.trim().toLowerCase();
+      if (email !== existing.email) {
+        const clash = await prisma.user.findUnique({ where: { email } });
+        if (clash) throw new AppError(409, 'An admin with this email already exists');
+      }
+    }
+
+    const user = await prisma.user.update({
+      where: { id: existing.id },
+      data: {
+        ...(data.name !== undefined ? { name: data.name.trim() } : {}),
+        ...(email !== undefined ? { email } : {}),
+        ...(data.isActive !== undefined ? { isActive: data.isActive } : {}),
+      },
+      select: adminSelect,
+    });
+    res.json({ user });
+  } catch (err) {
+    next(err);
+  }
+});
+
+usersRouter.post(
+  '/:id/reset-password',
+  validateBody(resetPasswordSchema),
+  async (req, res, next) => {
+    try {
+      const existing = await prisma.user.findUnique({ where: { id: req.params.id } });
+      if (!existing) throw new AppError(404, 'User not found');
+      const passwordHash = await bcrypt.hash(
+        (req.body as z.infer<typeof resetPasswordSchema>).newPassword,
+        10,
+      );
+      await prisma.user.update({
+        where: { id: existing.id },
+        data: { passwordHash, sessionVersion: { increment: 1 } },
+      });
+      res.json({ ok: true });
+    } catch (err) {
+      next(err);
+    }
+  },
+);

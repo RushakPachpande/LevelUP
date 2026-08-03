@@ -33,10 +33,12 @@ settingsRouter.post(
   async (req: AuthedRequest, res, next) => {
     try {
       const schoolId = req.auth!.schoolId!;
+      const label = String(req.body.label).trim();
+      if (!label) throw new AppError(400, 'Label is required');
       const grade = await prisma.grade.create({
         data: {
           schoolId,
-          label: req.body.label,
+          label,
           level: req.body.level,
           sortOrder: req.body.sortOrder ?? req.body.level,
           isActive: req.body.isActive,
@@ -64,7 +66,12 @@ settingsRouter.patch(
         where: { id: req.params.id, schoolId: req.auth!.schoolId! },
       });
       if (!existing) throw new AppError(404, 'Grade not found');
-      const grade = await prisma.grade.update({ where: { id: existing.id }, data: req.body });
+      const data = { ...req.body };
+      if (typeof data.label === 'string') {
+        data.label = data.label.trim();
+        if (!data.label) throw new AppError(400, 'Label is required');
+      }
+      const grade = await prisma.grade.update({ where: { id: existing.id }, data });
       res.json({ grade });
     } catch (err) {
       next(err);
@@ -96,11 +103,14 @@ settingsRouter.post(
   ),
   async (req: AuthedRequest, res, next) => {
     try {
+      const code = String(req.body.code).trim().toLowerCase();
+      const name = String(req.body.name).trim();
+      if (!code || !name) throw new AppError(400, 'Code and name are required');
       const subject = await prisma.subject.create({
         data: {
           schoolId: req.auth!.schoolId!,
-          code: req.body.code,
-          name: req.body.name,
+          code,
+          name,
           sortOrder: req.body.sortOrder,
           isActive: req.body.isActive,
         },
@@ -127,7 +137,12 @@ settingsRouter.patch(
         where: { id: req.params.id, schoolId: req.auth!.schoolId! },
       });
       if (!existing) throw new AppError(404, 'Subject not found');
-      const subject = await prisma.subject.update({ where: { id: existing.id }, data: req.body });
+      const data = { ...req.body };
+      if (typeof data.name === 'string') {
+        data.name = data.name.trim();
+        if (!data.name) throw new AppError(400, 'Name is required');
+      }
+      const subject = await prisma.subject.update({ where: { id: existing.id }, data });
       res.json({ subject });
     } catch (err) {
       next(err);

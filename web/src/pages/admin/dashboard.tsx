@@ -25,7 +25,7 @@ export function AdminDashboardPage() {
 
   const tiles = [
     { label: 'Students', value: data?.cards.students, icon: Users, to: '/admin/students' },
-    { label: 'Questions', value: data?.cards.questions, icon: FileQuestion, to: '/admin/questions' },
+    { label: 'Questions', value: data?.cards.questions, icon: FileQuestion, to: '/admin/assessments' },
     { label: 'Assessments', value: data?.cards.assessments, icon: BookOpenCheck, to: '/admin/assessments' },
     { label: 'Active sessions', value: data?.cards.activeSessions, icon: Timer, to: '/admin/reports' },
     { label: 'Completion %', value: data?.cards.completionPct, icon: ClipboardList, to: '/admin/reports' },

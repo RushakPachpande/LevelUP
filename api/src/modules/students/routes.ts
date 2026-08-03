@@ -9,7 +9,9 @@ import { AppError } from '../../lib/errors.js';
 import { validateBody } from '../../middleware/validate.js';
 import { AuthedRequest, requireAuth, requireAdmin } from '../../middleware/auth.js';
 
-const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 5 * 1024 * 1024 } });
+import { UPLOAD_LIMITS } from '../../lib/upload-limits.js';
+
+const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: UPLOAD_LIMITS.importBytes } });
 
 export const studentsRouter = Router();
 
@@ -60,26 +62,34 @@ studentsRouter.use(requireAuth, requireAdmin);
 studentsRouter.get('/', async (req: AuthedRequest, res, next) => {
   try {
     const schoolId = req.auth!.schoolId!;
-    const q = String(req.query.q ?? '');
+    const q = String(req.query.q ?? '').trim();
     const gradeId = req.query.gradeId ? String(req.query.gradeId) : undefined;
-    const students = await prisma.student.findMany({
-      where: {
-        schoolId,
-        ...(gradeId ? { gradeId } : {}),
-        ...(q
-          ? {
-              OR: [
-                { name: { contains: q, mode: 'insensitive' } },
-                { registrationId: { contains: q, mode: 'insensitive' } },
-                { email: { contains: q, mode: 'insensitive' } },
-              ],
-            }
-          : {}),
-      },
-      include: { grade: true },
-      orderBy: { name: 'asc' },
-    });
-    res.json({ students });
+    const page = Math.max(1, Number(req.query.page) || 1);
+    const limit = Math.min(100, Math.max(1, Number(req.query.limit) || 20));
+    const where = {
+      schoolId,
+      ...(gradeId ? { gradeId } : {}),
+      ...(q
+        ? {
+            OR: [
+              { name: { contains: q, mode: 'insensitive' as const } },
+              { registrationId: { contains: q, mode: 'insensitive' as const } },
+              { email: { contains: q, mode: 'insensitive' as const } },
+            ],
+          }
+        : {}),
+    };
+    const [total, students] = await Promise.all([
+      prisma.student.count({ where }),
+      prisma.student.findMany({
+        where,
+        include: { grade: true },
+        orderBy: { name: 'asc' },
+        skip: (page - 1) * limit,
+        take: limit,
+      }),
+    ]);
+    res.json({ students, total, page, limit });
   } catch (err) {
     next(err);
   }

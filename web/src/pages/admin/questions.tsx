@@ -1,6 +1,7 @@
 import { useMemo, useState, type FormEvent } from 'react';
+import { Link, Navigate, useParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Download, ImagePlus, Loader2, Pencil, Plus, Trash2, Upload } from 'lucide-react';
+import { ArrowLeft, ImagePlus, Loader2, Pencil, Plus, Trash2, Upload } from 'lucide-react';
 import { toast } from 'sonner';
 import { API_URL, api } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
@@ -8,6 +9,7 @@ import { useDebounce } from '@/hooks/use-debounce';
 import { QUESTION_TYPES, questionTypeLabel } from '@/lib/question-types';
 import { resolveMediaUrl } from '@/lib/media';
 import { PageHeader } from '@/components/admin/page-header';
+import { AdminPagination } from '@/components/admin/pagination';
 import { DataTable, RetryBlock, type Column } from '@/components/admin/data-table';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -15,134 +17,207 @@ import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
 import { Badge } from '@/components/ui/badge';
 import { Sheet, SheetBody, SheetContent, SheetFooter, SheetHeader, SheetTitle } from '@/components/ui/sheet';
+import { UPLOAD_LIMITS, assertFileSize, formatMb } from '@/lib/upload-limits';
+
+type OptionRow = { id: string; text: string; correct: boolean; imageUrl?: string };
 
 type Question = {
   id: string;
   type: string;
   status: string;
-  content: { text?: string; options?: string[]; imageUrl?: string | null; images?: string[] };
+  content: {
+    text?: string;
+    options?: string[];
+    imageUrl?: string | null;
+    images?: Array<string | { id?: string; label?: string; url?: string | null }>;
+  };
   correctAnswer?: unknown;
   gradeId: string;
   subjectId: string;
-  grade: { label: string; isActive?: boolean };
-  subject: { name: string; isActive?: boolean };
+  grade: { label: string };
+  subject: { name: string };
 };
 
 type FormState = {
   text: string;
   type: string;
-  options: string;
-  correctAnswer: string;
-  gradeId: string;
-  subjectId: string;
+  options: OptionRow[];
+  numericalAnswer: string;
+  textAnswer: string;
   imageUrl: string;
-  images: string;
 };
 
-const emptyForm: FormState = {
-  text: '',
-  type: 'single_mcq',
-  options: 'A|B|C|D',
-  correctAnswer: 'A',
-  gradeId: '',
-  subjectId: '',
-  imageUrl: '',
-  images: '',
-};
+function newOption(partial?: Partial<OptionRow>): OptionRow {
+  return {
+    id: crypto.randomUUID(),
+    text: '',
+    correct: false,
+    imageUrl: '',
+    ...partial,
+  };
+}
+
+function defaultOptionsForType(type: string): OptionRow[] {
+  if (type === 'true_false') {
+    return [newOption({ text: 'True', correct: true }), newOption({ text: 'False', correct: false })];
+  }
+  if (type === 'single_mcq' || type === 'multiple_mcq' || type === 'image_mcq' || type === 'image_selection') {
+    return [
+      newOption({ text: '', correct: true }),
+      newOption({ text: '', correct: false }),
+      newOption({ text: '', correct: false }),
+      newOption({ text: '', correct: false }),
+    ];
+  }
+  return [];
+}
+
+function emptyForm(type = 'single_mcq'): FormState {
+  return {
+    text: '',
+    type,
+    options: defaultOptionsForType(type),
+    numericalAnswer: '',
+    textAnswer: '',
+    imageUrl: '',
+  };
+}
+
+function mapOptionsOnTypeChange(prev: FormState, nextType: string): FormState {
+  const nextDefaults = defaultOptionsForType(nextType);
+  if (!nextDefaults.length) {
+    return { ...prev, type: nextType, options: [] };
+  }
+  if (nextType === 'true_false') {
+    return { ...prev, type: nextType, options: defaultOptionsForType('true_false') };
+  }
+  const preserved = prev.options.length
+    ? prev.options.map((o, i) => ({
+        ...o,
+        correct: nextType === 'multiple_mcq' || nextType === 'image_selection' ? o.correct : i === 0 && o.correct,
+      }))
+    : nextDefaults;
+  while (preserved.length < 4 && (nextType === 'single_mcq' || nextType === 'multiple_mcq' || nextType === 'image_mcq')) {
+    preserved.push(newOption());
+  }
+  if (nextType === 'single_mcq' || nextType === 'image_mcq' || nextType === 'true_false') {
+    const firstCorrect = preserved.findIndex((o) => o.correct);
+    return {
+      ...prev,
+      type: nextType,
+      options: preserved.map((o, i) => ({ ...o, correct: i === (firstCorrect >= 0 ? firstCorrect : 0) })),
+    };
+  }
+  return { ...prev, type: nextType, options: preserved };
+}
 
 export function QuestionsPage() {
+  const { assessmentId, subjectId } = useParams();
   const { token } = useAuth();
   const qc = useQueryClient();
   const [q, setQ] = useState('');
   const debouncedQ = useDebounce(q, 400);
+  const [page, setPage] = useState(1);
+  const [limit, setLimit] = useState(20);
   const [open, setOpen] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
-  const [form, setForm] = useState<FormState>(emptyForm);
+  const [form, setForm] = useState<FormState>(emptyForm());
   const [importing, setImporting] = useState(false);
   const [uploading, setUploading] = useState(false);
 
-  const meta = useQuery({
-    queryKey: ['q-meta'],
-    enabled: !!token,
-    queryFn: async () => {
-      const [grades, subjects] = await Promise.all([
-        api<{ grades: { id: string; label: string; isActive: boolean }[] }>('/api/settings/grades', { token }),
-        api<{ subjects: { id: string; name: string; isActive: boolean }[] }>('/api/settings/subjects', { token }),
-      ]);
-      return { grades: grades.grades, subjects: subjects.subjects };
+  const nested = !!assessmentId && !!subjectId;
+
+  const assessment = useQuery({
+    queryKey: ['assessment', assessmentId],
+    enabled: !!token && nested,
+    queryFn: () =>
+      api<{
+        assessment: {
+          id: string;
+          name: string;
+          gradeId: string;
+          grade: { label: string };
+          subjects: { subjectId: string; subject: { id: string; name: string } }[];
+        };
+      }>(`/api/assessments/${assessmentId}`, { token }),
+  });
+
+  const gradeId = assessment.data?.assessment.gradeId ?? '';
+  const round = assessment.data?.assessment.subjects.find((s) => s.subjectId === subjectId);
+  const subjectName = round?.subject.name ?? 'Round';
+
+  const questions = useQuery({
+    queryKey: ['questions', gradeId, subjectId, debouncedQ, page, limit],
+    enabled: !!token && nested && !!gradeId && !!subjectId,
+    queryFn: () => {
+      const params = new URLSearchParams({
+        gradeId,
+        subjectId: subjectId!,
+        page: String(page),
+        limit: String(limit),
+      });
+      if (debouncedQ) params.set('q', debouncedQ);
+      return api<{ questions: Question[]; total: number; page: number; limit: number }>(
+        `/api/questions?${params}`,
+        { token },
+      );
     },
   });
 
-  const activeGrades = useMemo(
-    () => (meta.data?.grades ?? []).filter((g) => g.isActive !== false),
-    [meta.data?.grades],
-  );
-  const activeSubjects = useMemo(
-    () => (meta.data?.subjects ?? []).filter((s) => s.isActive !== false),
-    [meta.data?.subjects],
-  );
-
-  const questions = useQuery({
-    queryKey: ['questions'],
-    enabled: !!token,
-    queryFn: () => api<{ questions: Question[] }>('/api/questions', { token }),
-  });
-
-  const filtered = useMemo(() => {
-    const list = questions.data?.questions ?? [];
-    if (!debouncedQ) return list;
-    const needle = debouncedQ.toLowerCase();
-    return list.filter(
-      (item) =>
-        (item.content.text ?? '').toLowerCase().includes(needle) ||
-        questionTypeLabel(item.type).toLowerCase().includes(needle) ||
-        item.type.includes(needle) ||
-        item.subject.name.toLowerCase().includes(needle),
-    );
-  }, [questions.data, debouncedQ]);
+  const choiceTypes = ['single_mcq', 'multiple_mcq', 'true_false', 'image_mcq', 'image_selection'];
+  const multiCorrect = form.type === 'multiple_mcq' || form.type === 'image_selection';
+  const isImageSelection = form.type === 'image_selection';
 
   const saveMut = useMutation({
     mutationFn: () => {
-      const opts = form.options
-        .split('|')
-        .map((s) => s.trim())
-        .filter(Boolean);
-      const imageUrls = form.images
-        .split('|')
-        .map((s) => s.trim())
-        .filter(Boolean);
-      let answer: unknown = form.correctAnswer;
-      if (form.type === 'multiple_mcq') {
-        answer = form.correctAnswer.split('|').map((s) => s.trim());
-      } else if (form.type === 'image_selection') {
-        answer = form.correctAnswer
-          .split('|')
-          .map((s) => s.trim())
-          .filter(Boolean);
-      } else if (form.type === 'numerical') {
-        answer = Number(form.correctAnswer);
-      }
+      if (!form.text.trim()) throw new Error('Question text is required');
+      if (!gradeId || !subjectId) throw new Error('Missing grade/subject context');
 
-      const content: Record<string, unknown> = { text: form.text };
+      const content: Record<string, unknown> = { text: form.text.trim() };
       if (form.imageUrl.trim()) content.imageUrl = form.imageUrl.trim();
       else content.imageUrl = null;
 
-      if (form.type === 'image_selection') {
-        content.images = opts.map((label, i) => ({
-          id: String.fromCharCode(97 + i),
-          label,
-          url: imageUrls[i] || null,
-        }));
-      } else {
-        content.options = opts;
+      let correctAnswer: unknown = null;
+
+      if (choiceTypes.includes(form.type)) {
+        const filled = form.options.filter((o) => o.text.trim());
+        if (filled.length < 2) throw new Error('Add at least two options');
+        const correctOnes = filled.filter((o) => o.correct);
+        if (!correctOnes.length) throw new Error('Select at least one correct answer');
+
+        if (isImageSelection) {
+          content.images = filled.map((o, i) => ({
+            id: String.fromCharCode(97 + i),
+            label: o.text.trim(),
+            url: o.imageUrl?.trim() || null,
+          }));
+          correctAnswer = filled
+            .map((o, i) => (o.correct ? String.fromCharCode(97 + i) : null))
+            .filter(Boolean);
+        } else {
+          content.options = filled.map((o) => o.text.trim());
+          if (multiCorrect) {
+            correctAnswer = correctOnes.map((o) => o.text.trim());
+          } else {
+            correctAnswer = correctOnes[0].text.trim();
+          }
+        }
+      } else if (form.type === 'numerical') {
+        const n = Number(form.numericalAnswer);
+        if (!Number.isFinite(n)) throw new Error('Enter a valid numerical answer');
+        correctAnswer = n;
+      } else if (form.type === 'short_text' || form.type === 'long_text') {
+        if (!form.textAnswer.trim()) throw new Error('Enter a reference answer');
+        correctAnswer = form.textAnswer.trim();
       }
 
       const body = {
-        gradeId: form.gradeId,
-        subjectId: form.subjectId,
+        gradeId,
+        subjectId,
+        assessmentId,
         type: form.type,
         content,
-        correctAnswer: answer,
+        correctAnswer,
       };
       if (editingId) {
         return api(`/api/questions/${editingId}`, { method: 'PATCH', token, body: JSON.stringify(body) });
@@ -151,10 +226,10 @@ export function QuestionsPage() {
     },
     onSuccess: () => {
       toast.success(editingId ? 'Question updated' : 'Question added');
-      qc.invalidateQueries({ queryKey: ['questions'] });
+      qc.invalidateQueries({ queryKey: ['questions', gradeId, subjectId] });
       setOpen(false);
       setEditingId(null);
-      setForm(emptyForm);
+      setForm(emptyForm());
     },
     onError: (e: Error) => toast.error(e.message || 'Save failed'),
   });
@@ -162,6 +237,7 @@ export function QuestionsPage() {
   async function importFile(file: File) {
     setImporting(true);
     try {
+      assertFileSize(file, UPLOAD_LIMITS.importBytes, 'Import file');
       const fd = new FormData();
       fd.append('file', file);
       const res = await fetch(`${API_URL}/api/questions/import`, {
@@ -172,7 +248,7 @@ export function QuestionsPage() {
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'Import failed');
       toast.success(`Imported ${data.created} questions`);
-      qc.invalidateQueries({ queryKey: ['questions'] });
+      qc.invalidateQueries({ queryKey: ['questions', gradeId, subjectId] });
     } catch (e) {
       toast.error(e instanceof Error ? e.message : 'Import failed');
     } finally {
@@ -180,56 +256,106 @@ export function QuestionsPage() {
     }
   }
 
-  async function uploadImage(file: File, target: 'imageUrl' | 'images') {
-    setUploading(true);
-    try {
-      const fd = new FormData();
-      fd.append('file', file);
-      const res = await fetch(`${API_URL}/api/questions/upload-image`, {
-        method: 'POST',
-        headers: { Authorization: `Bearer ${token}` },
-        body: fd,
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'Upload failed');
-      const url = data.url as string;
-      if (target === 'imageUrl') {
-        setForm((f) => ({ ...f, imageUrl: url }));
-      } else {
-        setForm((f) => ({
-          ...f,
-          images: f.images ? `${f.images}|${url}` : url,
-        }));
+  async function uploadTo(target: 'stem' | number) {
+    const input = document.createElement('input');
+    input.type = 'file';
+    input.accept = 'image/*';
+    input.onchange = async () => {
+      const file = input.files?.[0];
+      if (!file) return;
+      setUploading(true);
+      try {
+        assertFileSize(file, UPLOAD_LIMITS.questionImageBytes, 'Image');
+        const fd = new FormData();
+        fd.append('file', file);
+        fd.append('gradeId', gradeId);
+        fd.append('assessmentId', assessmentId!);
+        fd.append('subjectId', subjectId!);
+        const res = await fetch(`${API_URL}/api/questions/upload-image`, {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${token}` },
+          body: fd,
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || 'Upload failed');
+        if (target === 'stem') setForm((f) => ({ ...f, imageUrl: data.url }));
+        else {
+          setForm((f) => ({
+            ...f,
+            options: f.options.map((o, i) => (i === target ? { ...o, imageUrl: data.url } : o)),
+          }));
+        }
+        toast.success('Image uploaded');
+      } catch (e) {
+        toast.error(e instanceof Error ? e.message : 'Upload failed');
+      } finally {
+        setUploading(false);
       }
-      toast.success('Image uploaded');
-    } catch (e) {
-      toast.error(e instanceof Error ? e.message : 'Upload failed');
-    } finally {
-      setUploading(false);
-    }
+    };
+    input.click();
   }
 
   function openEdit(row: Question) {
     setEditingId(row.id);
-    const imageItems = (row.content.images ?? []) as Array<string | { id?: string; label?: string; url?: string | null }>;
-    const optionLabels =
-      row.type === 'image_selection'
-        ? imageItems.map((img, i) => (typeof img === 'string' ? `Option ${i + 1}` : img.label || img.id || `Option ${i + 1}`))
-        : (row.content.options ?? []);
-    const imageUrlList = imageItems.map((img) => (typeof img === 'string' ? img : img.url || '')).filter(Boolean);
+    const base = emptyForm(row.type);
+    const imageItems = row.content.images ?? [];
+    let options: OptionRow[] = [];
+
+    if (row.type === 'image_selection') {
+      const correctIds = Array.isArray(row.correctAnswer)
+        ? (row.correctAnswer as string[])
+        : [String(row.correctAnswer ?? '')];
+      options = imageItems.map((img, i) => {
+        if (typeof img === 'string') {
+          return newOption({
+            text: `Option ${i + 1}`,
+            imageUrl: img,
+            correct: correctIds.includes(String.fromCharCode(97 + i)),
+          });
+        }
+        return newOption({
+          text: img.label || img.id || `Option ${i + 1}`,
+          imageUrl: img.url || '',
+          correct: correctIds.includes(img.id || String.fromCharCode(97 + i)),
+        });
+      });
+    } else if (choiceTypes.includes(row.type)) {
+      const opts = row.content.options ?? [];
+      const correctList = Array.isArray(row.correctAnswer)
+        ? (row.correctAnswer as string[])
+        : [String(row.correctAnswer ?? '')];
+      options = opts.map((text) => newOption({ text, correct: correctList.includes(text) }));
+      if (!options.length) options = defaultOptionsForType(row.type);
+      if ((row.type === 'single_mcq' || row.type === 'true_false' || row.type === 'image_mcq') && !options.some((o) => o.correct)) {
+        options[0].correct = true;
+      }
+    }
+
     setForm({
+      ...base,
       text: row.content.text ?? '',
       type: row.type,
-      options: optionLabels.join('|'),
-      correctAnswer: Array.isArray(row.correctAnswer)
-        ? row.correctAnswer.join('|')
-        : String(row.correctAnswer ?? ''),
-      gradeId: row.gradeId,
-      subjectId: row.subjectId,
+      options,
+      numericalAnswer: row.type === 'numerical' ? String(row.correctAnswer ?? '') : '',
+      textAnswer:
+        row.type === 'short_text' || row.type === 'long_text' ? String(row.correctAnswer ?? '') : '',
       imageUrl: row.content.imageUrl ?? '',
-      images: imageUrlList.join('|'),
     });
     setOpen(true);
+  }
+
+  function setSingleCorrect(index: number) {
+    setForm((f) => ({
+      ...f,
+      options: f.options.map((o, i) => ({ ...o, correct: i === index })),
+    }));
+  }
+
+  function toggleMultiCorrect(index: number) {
+    setForm((f) => ({
+      ...f,
+      options: f.options.map((o, i) => (i === index ? { ...o, correct: !o.correct } : o)),
+    }));
   }
 
   const columns = useMemo<Column<Question>[]>(
@@ -239,7 +365,6 @@ export function QuestionsPage() {
         header: 'Question',
         cell: (row) => <span className="line-clamp-2 max-w-md font-medium">{row.content.text}</span>,
       },
-      { key: 'meta', header: 'Grade / Subject', cell: (row) => `${row.grade.label} · ${row.subject.name}` },
       {
         key: 'type',
         header: 'Type',
@@ -264,34 +389,54 @@ export function QuestionsPage() {
     [],
   );
 
-  function onSave(e: FormEvent) {
-    e.preventDefault();
-    saveMut.mutate();
+  if (!nested) return <Navigate to="/admin/assessments" replace />;
+
+  if (assessment.isError) {
+    return (
+      <RetryBlock
+        message={assessment.error instanceof Error ? assessment.error.message : 'Failed to load assessment.'}
+        onRetry={() => assessment.refetch()}
+      />
+    );
+  }
+
+  if (assessment.isSuccess && !round) {
+    return (
+      <div className="space-y-4">
+        <p className="text-sm text-destructive">This subject is not a round on the assessment.</p>
+        <Button asChild variant="outline">
+          <Link to={`/admin/assessments/${assessmentId}`}>Back to assessment</Link>
+        </Button>
+      </div>
+    );
   }
 
   const previewUrl = resolveMediaUrl(form.imageUrl);
-  const needsOptions = !['short_text', 'long_text', 'numerical'].includes(form.type);
 
   return (
     <div>
+      <div className="mb-4">
+        <Button variant="outline" size="sm" asChild>
+          <Link to={`/admin/assessments/${assessmentId}`}>
+            <ArrowLeft className="h-4 w-4" />
+            Back to rounds
+          </Link>
+        </Button>
+      </div>
+
       <PageHeader
-        title="Question bank"
-        description="Create, edit, and bulk-import questions for every grade and subject."
+        title={`${subjectName} questions`}
+        description={
+          assessment.data
+            ? `${assessment.data.assessment.name} · ${assessment.data.assessment.grade.label} · this subject only · imports max ${formatMb(UPLOAD_LIMITS.importBytes)}`
+            : 'Loading…'
+        }
         actions={
           <>
             <Button variant="outline" asChild>
-              <a href={`${API_URL}/api/questions/samples/csv`}>
-                <Download className="h-4 w-4" />
-                Sample CSV
-              </a>
+              <a href={`${API_URL}/api/questions/samples/csv`}>Sample CSV</a>
             </Button>
-            <Button variant="outline" asChild>
-              <a href={`${API_URL}/api/questions/samples/xlsx`}>
-                <Download className="h-4 w-4" />
-                Sample Excel
-              </a>
-            </Button>
-            <label>
+            <label title={`CSV or Excel, max ${formatMb(UPLOAD_LIMITS.importBytes)}`}>
               <Button variant="secondary" asChild>
                 <span>
                   {importing ? <Loader2 className="h-4 w-4 animate-spin" /> : <Upload className="h-4 w-4" />}
@@ -308,7 +453,7 @@ export function QuestionsPage() {
             <Button
               onClick={() => {
                 setEditingId(null);
-                setForm(emptyForm);
+                setForm(emptyForm());
                 setOpen(true);
               }}
             >
@@ -320,7 +465,14 @@ export function QuestionsPage() {
       />
 
       <div className="mb-4 max-w-md">
-        <Input placeholder="Search questions…" value={q} onChange={(e) => setQ(e.target.value)} />
+        <Input
+          placeholder="Search questions…"
+          value={q}
+          onChange={(e) => {
+            setQ(e.target.value);
+            setPage(1);
+          }}
+        />
       </div>
 
       {questions.isError ? (
@@ -331,10 +483,22 @@ export function QuestionsPage() {
       ) : (
         <DataTable
           columns={columns}
-          rows={filtered}
-          loading={questions.isPending}
-          emptyTitle="No questions yet"
-          emptyDescription="Add a question or import a sample file."
+          rows={questions.data?.questions ?? []}
+          loading={questions.isPending || assessment.isPending}
+          emptyTitle="No questions for this round"
+          emptyDescription="Add questions for this grade and subject. Other subjects will not see them."
+          footer={
+            <AdminPagination
+              page={page}
+              limit={limit}
+              total={questions.data?.total ?? 0}
+              onPageChange={setPage}
+              onLimitChange={(next) => {
+                setLimit(next);
+                setPage(1);
+              }}
+            />
+          }
         />
       )}
 
@@ -343,18 +507,29 @@ export function QuestionsPage() {
           <SheetHeader>
             <SheetTitle>{editingId ? 'Edit question' : 'Add question'}</SheetTitle>
           </SheetHeader>
-          <form onSubmit={onSave}>
+          <form
+            className="flex min-h-0 flex-1 flex-col"
+            onSubmit={(e: FormEvent) => {
+              e.preventDefault();
+              saveMut.mutate();
+            }}
+          >
             <SheetBody className="space-y-4">
               <div className="space-y-2">
                 <Label>Question text</Label>
-                <Textarea required value={form.text} onChange={(e) => setForm({ ...form, text: e.target.value })} />
+                <Textarea
+                  required
+                  value={form.text}
+                  onChange={(e) => setForm({ ...form, text: e.target.value })}
+                />
               </div>
+
               <div className="space-y-2">
                 <Label>Type</Label>
                 <select
                   className="flex h-10 w-full rounded-lg border border-input bg-card px-3 text-sm text-foreground"
                   value={form.type}
-                  onChange={(e) => setForm({ ...form, type: e.target.value })}
+                  onChange={(e) => setForm((f) => mapOptionsOnTypeChange(f, e.target.value))}
                 >
                   {QUESTION_TYPES.map((t) => (
                     <option key={t.value} value={t.value}>
@@ -371,26 +546,19 @@ export function QuestionsPage() {
                   value={form.imageUrl}
                   onChange={(e) => setForm({ ...form, imageUrl: e.target.value })}
                 />
-                <div className="flex flex-wrap gap-2">
-                  <label>
-                    <Button type="button" size="sm" variant="outline" asChild disabled={uploading}>
-                      <span>
-                        {uploading ? <Loader2 className="h-4 w-4 animate-spin" /> : <ImagePlus className="h-4 w-4" />}
-                        Upload image
-                      </span>
-                    </Button>
-                    <input
-                      type="file"
-                      accept="image/*"
-                      className="hidden"
-                      onChange={(e) => e.target.files?.[0] && uploadImage(e.target.files[0], 'imageUrl')}
-                    />
-                  </label>
+                <p className="text-xs text-muted-foreground">
+                  Images up to {formatMb(UPLOAD_LIMITS.questionImageBytes)}. Prefer JPG/PNG/WebP.
+                </p>
+                <div className="flex gap-2">
+                  <Button type="button" size="sm" variant="outline" disabled={uploading} onClick={() => uploadTo('stem')}>
+                    {uploading ? <Loader2 className="h-4 w-4 animate-spin" /> : <ImagePlus className="h-4 w-4" />}
+                    Upload
+                  </Button>
                   {form.imageUrl ? (
                     <Button
                       type="button"
                       size="sm"
-                      variant="ghost"
+                      variant="destructive"
                       onClick={() => setForm({ ...form, imageUrl: '' })}
                     >
                       <Trash2 className="h-4 w-4" />
@@ -399,94 +567,145 @@ export function QuestionsPage() {
                   ) : null}
                 </div>
                 {previewUrl ? (
-                  <img
-                    src={previewUrl}
-                    alt="Preview"
-                    className="mt-2 max-h-40 rounded-lg border border-border object-contain"
-                  />
+                  <img src={previewUrl} alt="Preview" className="max-h-36 rounded-lg border border-border object-contain" />
                 ) : null}
               </div>
 
-              {needsOptions || form.type === 'image_selection' ? (
-                <div className="space-y-2">
-                  <Label>
-                    {form.type === 'image_selection'
-                      ? 'Option labels (Cat|Car|Dog) — answers use a|b|c…'
-                      : 'Options (separated by |)'}
-                  </Label>
-                  <Input value={form.options} onChange={(e) => setForm({ ...form, options: e.target.value })} />
+              {choiceTypes.includes(form.type) ? (
+                <div className="space-y-3">
+                  <div className="flex items-center justify-between">
+                    <Label>Answer options</Label>
+                    {form.type !== 'true_false' ? (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        onClick={() => setForm((f) => ({ ...f, options: [...f.options, newOption()] }))}
+                      >
+                        <Plus className="h-4 w-4" />
+                        Add option
+                      </Button>
+                    ) : null}
+                  </div>
+                  <div className="space-y-2">
+                    {form.options.map((opt, index) => (
+                      <div key={opt.id} className="rounded-lg border border-border p-3 space-y-2">
+                        <div className="flex items-center gap-2">
+                          <input
+                            type={multiCorrect ? 'checkbox' : 'radio'}
+                            name="correct-option"
+                            checked={opt.correct}
+                            onChange={() => (multiCorrect ? toggleMultiCorrect(index) : setSingleCorrect(index))}
+                            className="h-4 w-4 shrink-0"
+                            title="Mark as correct"
+                          />
+                          <Input
+                            value={opt.text}
+                            placeholder={`Option ${index + 1}`}
+                            onChange={(e) =>
+                              setForm((f) => ({
+                                ...f,
+                                options: f.options.map((o, i) => (i === index ? { ...o, text: e.target.value } : o)),
+                              }))
+                            }
+                          />
+                          {form.type !== 'true_false' && form.options.length > 2 ? (
+                            <Button
+                              type="button"
+                              size="icon"
+                              variant="destructive"
+                              onClick={() =>
+                                setForm((f) => ({
+                                  ...f,
+                                  options: f.options.filter((_, i) => i !== index),
+                                }))
+                              }
+                            >
+                              <Trash2 className="h-4 w-4" />
+                            </Button>
+                          ) : null}
+                        </div>
+                        {isImageSelection ? (
+                          <div className="flex flex-wrap items-center gap-2 pl-6">
+                            <Input
+                              className="flex-1"
+                              placeholder="Image URL"
+                              value={opt.imageUrl ?? ''}
+                              onChange={(e) =>
+                                setForm((f) => ({
+                                  ...f,
+                                  options: f.options.map((o, i) =>
+                                    i === index ? { ...o, imageUrl: e.target.value } : o,
+                                  ),
+                                }))
+                              }
+                            />
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="outline"
+                              disabled={uploading}
+                              onClick={() => uploadTo(index)}
+                              title={`Max ${formatMb(UPLOAD_LIMITS.questionImageBytes)}`}
+                            >
+                              <ImagePlus className="h-4 w-4" />
+                              Upload
+                            </Button>
+                            {opt.imageUrl ? (
+                              <img
+                                src={resolveMediaUrl(opt.imageUrl) ?? ''}
+                                alt=""
+                                className="h-10 w-10 rounded object-cover"
+                              />
+                            ) : null}
+                          </div>
+                        ) : null}
+                      </div>
+                    ))}
+                  </div>
+                  <p className="text-xs text-muted-foreground">
+                    {multiCorrect
+                      ? 'Check all correct answers.'
+                      : 'Select the radio next to the correct answer.'}
+                  </p>
                 </div>
               ) : null}
 
-              {form.type === 'image_selection' ? (
+              {form.type === 'numerical' ? (
                 <div className="space-y-2">
-                  <Label>Option image URLs (same order, separated by |)</Label>
+                  <Label>Correct number</Label>
                   <Input
-                    value={form.images}
-                    onChange={(e) => setForm({ ...form, images: e.target.value })}
-                    placeholder="/uploads/a.png|https://example.com/b.png"
+                    type="number"
+                    value={form.numericalAnswer}
+                    onChange={(e) => setForm({ ...form, numericalAnswer: e.target.value })}
                   />
-                  <label>
-                    <Button type="button" size="sm" variant="outline" asChild disabled={uploading}>
-                      <span>
-                        <ImagePlus className="h-4 w-4" />
-                        Add uploaded option image
-                      </span>
-                    </Button>
-                    <input
-                      type="file"
-                      accept="image/*"
-                      className="hidden"
-                      onChange={(e) => e.target.files?.[0] && uploadImage(e.target.files[0], 'images')}
-                    />
-                  </label>
                 </div>
               ) : null}
 
-              <div className="space-y-2">
-                <Label>
-                  Correct answer
-                  {form.type === 'image_selection' ? ' (option ids, e.g. a|c)' : ''}
-                </Label>
-                <Input
-                  value={form.correctAnswer}
-                  onChange={(e) => setForm({ ...form, correctAnswer: e.target.value })}
-                />
-              </div>
-              <div className="grid gap-3 sm:grid-cols-2">
+              {form.type === 'short_text' ? (
                 <div className="space-y-2">
-                  <Label>Grade</Label>
-                  <select
-                    required
-                    className="flex h-10 w-full rounded-lg border border-input bg-card px-3 text-sm text-foreground"
-                    value={form.gradeId}
-                    onChange={(e) => setForm({ ...form, gradeId: e.target.value })}
-                  >
-                    <option value="">Select</option>
-                    {activeGrades.map((g) => (
-                      <option key={g.id} value={g.id}>
-                        {g.label}
-                      </option>
-                    ))}
-                  </select>
+                  <Label>Reference answer</Label>
+                  <Input
+                    value={form.textAnswer}
+                    onChange={(e) => setForm({ ...form, textAnswer: e.target.value })}
+                  />
                 </div>
+              ) : null}
+
+              {form.type === 'long_text' ? (
                 <div className="space-y-2">
-                  <Label>Subject</Label>
-                  <select
-                    required
-                    className="flex h-10 w-full rounded-lg border border-input bg-card px-3 text-sm text-foreground"
-                    value={form.subjectId}
-                    onChange={(e) => setForm({ ...form, subjectId: e.target.value })}
-                  >
-                    <option value="">Select</option>
-                    {activeSubjects.map((s) => (
-                      <option key={s.id} value={s.id}>
-                        {s.name}
-                      </option>
-                    ))}
-                  </select>
+                  <Label>Reference answer</Label>
+                  <Textarea
+                    value={form.textAnswer}
+                    onChange={(e) => setForm({ ...form, textAnswer: e.target.value })}
+                  />
                 </div>
-              </div>
+              ) : null}
+
+              <p className="rounded-lg bg-secondary/60 px-3 py-2 text-xs text-muted-foreground">
+                Saved under {assessment.data?.assessment.grade.label} · {subjectName}. Other grades/subjects will not
+                see this question.
+              </p>
             </SheetBody>
             <SheetFooter>
               <Button type="button" variant="outline" onClick={() => setOpen(false)}>

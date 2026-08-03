@@ -1,0 +1,26 @@
+---
+description: Stop and close all agent-started terminals before ending a response; never leave ports occupied
+alwaysApply: true
+---
+
+# Close Terminals After Work
+
+Never leave active terminals running after your response. Free ports and processes before you finish.
+
+## Required Behavior
+
+- Before ending a turn, stop every process you started in this chat (dev servers, watchers, builds that are still running, background shells).
+- Do not leave ports occupied after a check (e.g. start API/web on `dev` to verify, then kill those processes when done).
+- Prefer short-lived commands. If you must start a long-running process, kill it once verification is complete and before the final reply.
+- Never rely on the user to close terminals you opened.
+
+## How to Stop Processes
+
+- Kill by PID from the terminal session metadata, or stop the process group that owns the port.
+- On Windows, use something like `Stop-Process -Id <pid> -Force` or end the job that holds the port.
+- Confirm nothing you started is still listening before the final message.
+
+## Exceptions
+
+- Only leave a process running if the user explicitly asked to keep it up (e.g. "leave the server running").
+- User-owned terminals that were already running before this chat are out of scope—do not kill those unless asked.

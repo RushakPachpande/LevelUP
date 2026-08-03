@@ -1,17 +1,19 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useState, type ReactNode } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Download, Loader2 } from 'lucide-react';
+import { CheckCircle2, Download, Loader2, X, XCircle } from 'lucide-react';
 import { toast } from 'sonner';
 import { API_URL, api } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import { useDebounce } from '@/hooks/use-debounce';
 import { formatDuration } from '@/lib/format';
 import { PageHeader } from '@/components/admin/page-header';
+import { AdminPagination } from '@/components/admin/pagination';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Badge } from '@/components/ui/badge';
 import { Skeleton } from '@/components/ui/skeleton';
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { cn } from '@/lib/utils';
 
 type ReportType = 'students' | 'grade' | 'assessment' | 'subject' | 'question';
@@ -87,6 +89,19 @@ function resultTone(result: string | null | undefined): 'success' | 'danger' | '
   return 'default';
 }
 
+function formatAnswer(answer: unknown): string {
+  if (answer == null || answer === '') return '—';
+  if (typeof answer === 'string' || typeof answer === 'number' || typeof answer === 'boolean') {
+    return String(answer);
+  }
+  if (Array.isArray(answer)) return answer.map(String).join(', ');
+  try {
+    return JSON.stringify(answer);
+  } catch {
+    return String(answer);
+  }
+}
+
 export function ReportsPage() {
   const { token } = useAuth();
   const qc = useQueryClient();
@@ -97,6 +112,7 @@ export function ReportsPage() {
   const [q, setQ] = useState('');
   const debouncedQ = useDebounce(q, 400);
   const [page, setPage] = useState(1);
+  const [limit, setLimit] = useState(20);
   const [selectedStudentId, setSelectedStudentId] = useState<string | null>(null);
 
   const filters = useQuery({
@@ -118,13 +134,13 @@ export function ReportsPage() {
   }, [token, type, gradeId, assessmentId, subjectId]);
 
   const listQuery = useQuery({
-    queryKey: ['report-list', type, gradeId, assessmentId, subjectId, debouncedQ, page],
+    queryKey: ['report-list', type, gradeId, assessmentId, subjectId, debouncedQ, page, limit],
     enabled: listEnabled,
     queryFn: () => {
       const params = new URLSearchParams({
         type,
         page: String(page),
-        limit: '20',
+        limit: String(limit),
       });
       if (debouncedQ) params.set('q', debouncedQ);
       if (gradeId) params.set('gradeId', gradeId);
@@ -199,7 +215,6 @@ export function ReportsPage() {
     setSelectedStudentId(null);
   }
 
-  const totalPages = listQuery.data ? Math.max(1, Math.ceil(listQuery.data.total / listQuery.data.limit)) : 1;
 
   return (
     <div className="space-y-6">
@@ -319,7 +334,7 @@ export function ReportsPage() {
             {listQuery.error instanceof Error ? listQuery.error.message : 'Failed to load report.'}
           </p>
         ) : (
-          <div className="overflow-x-auto">
+          <div>
             {listQuery.data?.summary ? (
               <p className="mb-3 text-sm text-muted-foreground">
                 {listQuery.data.grade?.label ? `${listQuery.data.grade.label} · ` : ''}
@@ -334,28 +349,19 @@ export function ReportsPage() {
               type={type}
               rows={listQuery.data?.rows ?? []}
               onSelectStudent={(id) => setSelectedStudentId(id)}
+              footer={
+                <AdminPagination
+                  page={page}
+                  limit={limit}
+                  total={listQuery.data?.total ?? 0}
+                  onPageChange={setPage}
+                  onLimitChange={(next) => {
+                    setLimit(next);
+                    setPage(1);
+                  }}
+                />
+              }
             />
-            <div className="mt-4 flex items-center justify-between gap-2">
-              <Button
-                variant="outline"
-                size="sm"
-                disabled={page <= 1}
-                onClick={() => setPage((p) => Math.max(1, p - 1))}
-              >
-                Previous
-              </Button>
-              <span className="text-sm text-muted-foreground">
-                Page {page} / {totalPages}
-              </span>
-              <Button
-                variant="outline"
-                size="sm"
-                disabled={page >= totalPages}
-                onClick={() => setPage((p) => p + 1)}
-              >
-                Next
-              </Button>
-            </div>
           </div>
         )}
         </CardContent>
@@ -370,71 +376,129 @@ export function ReportsPage() {
       ) : null}
 
       {selectedStudentId && detail.data ? (
-        <Card>
-          <CardHeader className="flex flex-row flex-wrap items-start justify-between gap-3">
-            <div>
-              <CardTitle>{detail.data.student.name}</CardTitle>
-              <p className="text-sm text-muted-foreground">
-                {detail.data.student.registrationId} · {detail.data.student.grade.label} ·{' '}
-                {detail.data.student.status}
-              </p>
+        <Card className="overflow-hidden">
+          <CardHeader className="flex flex-row flex-wrap items-start justify-between gap-3 border-b border-border bg-muted/20">
+            <div className="space-y-1">
+              <CardTitle className="font-display text-2xl">{detail.data.student.name}</CardTitle>
+              <div className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
+                <span className="font-medium text-foreground">{detail.data.student.registrationId}</span>
+                <span>·</span>
+                <span>{detail.data.student.grade.label}</span>
+                <Badge>{detail.data.student.status.replace(/_/g, ' ')}</Badge>
+              </div>
             </div>
-            <Button variant="ghost" size="sm" onClick={() => setSelectedStudentId(null)}>
+            <Button variant="outline" size="sm" onClick={() => setSelectedStudentId(null)}>
+              <X className="h-4 w-4" />
               Close
             </Button>
           </CardHeader>
-          <CardContent>
-
-          <div className="space-y-2">
-            {detail.data.assessmentSummaries.map((s) => (
-              <div key={s.assessmentId} className="flex flex-wrap items-center gap-2 text-sm">
-                <span className="font-medium">{s.name}</span>
-                <Badge tone={resultTone(s.result)}>{s.result ?? 'n/a'}</Badge>
-                <span className="text-muted-foreground">
-                  {s.overallPct ?? '—'}% · {s.subjectsCompleted} subjects · pass ≥ {s.passingScore}%
-                </span>
-              </div>
-            ))}
-          </div>
-
-          <div className="mt-4 space-y-4">
-            {detail.data.attempts.map((a) => (
-              <div key={a.id} className="rounded-lg border border-border p-3">
-                <div className="flex flex-wrap items-center gap-2">
-                  <h4 className="font-medium">
-                    {a.assessment.name} · {a.subject.name}
-                  </h4>
-                  <Badge tone={resultTone(a.result)}>{a.result ?? a.status}</Badge>
-                  <span className="text-sm text-muted-foreground">
-                    {a.score ?? '—'}/{a.maxScore ?? '—'} ({a.pct ?? '—'}%)
-                    {a.durationMinutes != null ? ` · ${a.durationMinutes} min` : ''}
-                    {a.autoSubmitted ? ' · auto' : ''}
-                  </span>
+          <CardContent className="space-y-6 pt-5">
+            {detail.data.assessmentSummaries.length ? (
+              <section className="space-y-3">
+                <h3 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                  Assessment summary
+                </h3>
+                <div className="overflow-hidden rounded-xl border border-border">
+                  <Table className="min-w-0">
+                    <TableHeader>
+                      <TableRow className="hover:bg-transparent">
+                        <TableHead>Assessment</TableHead>
+                        <TableHead className="whitespace-nowrap">Result</TableHead>
+                        <TableHead className="whitespace-nowrap">Overall</TableHead>
+                        <TableHead className="whitespace-nowrap">Subjects</TableHead>
+                        <TableHead className="whitespace-nowrap">Pass mark</TableHead>
+                      </TableRow>
+                    </TableHeader>
+                    <TableBody>
+                      {detail.data.assessmentSummaries.map((s) => (
+                        <TableRow key={s.assessmentId}>
+                          <TableCell className="font-medium">{s.name}</TableCell>
+                          <TableCell>
+                            <Badge tone={resultTone(s.result)}>{s.result ?? 'n/a'}</Badge>
+                          </TableCell>
+                          <TableCell className="whitespace-nowrap">
+                            {s.overallPct != null ? `${s.overallPct}%` : '—'}
+                          </TableCell>
+                          <TableCell className="whitespace-nowrap">{s.subjectsCompleted}</TableCell>
+                          <TableCell className="whitespace-nowrap">≥ {s.passingScore}%</TableCell>
+                        </TableRow>
+                      ))}
+                    </TableBody>
+                  </Table>
                 </div>
-                <ul className="mt-3 space-y-2 text-sm">
-                  {a.responses.map((r) => (
-                    <li key={r.id} className="border-t border-border pt-2">
-                      <p className="font-medium">{r.questionText}</p>
-                      <p>
-                        Answer: {JSON.stringify(r.answer)}{' '}
-                        {r.isCorrect == null ? (
-                          <Badge>{r.needsReview ? 'review' : 'n/a'}</Badge>
-                        ) : (
-                          <Badge tone={r.isCorrect ? 'success' : 'danger'}>
-                            {r.isCorrect ? 'correct' : 'wrong'}
-                          </Badge>
-                        )}
-                        <span className="ml-2 text-muted-foreground">{formatDuration(r.timeSpentMs)}</span>
-                      </p>
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            ))}
-            {!detail.data.attempts.length ? (
-              <p className="text-sm text-muted-foreground">No attempts yet.</p>
+              </section>
             ) : null}
-          </div>
+
+            <section className="space-y-4">
+              <h3 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                Subject attempts
+              </h3>
+              {detail.data.attempts.map((a) => (
+                <div key={a.id} className="overflow-hidden rounded-xl border border-border">
+                  <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border bg-muted/30 px-5 py-3.5">
+                    <div>
+                      <p className="font-medium">
+                        {a.assessment.name}
+                        <span className="text-muted-foreground"> · {a.subject.name}</span>
+                      </p>
+                      <p className="mt-0.5 text-sm text-muted-foreground">
+                        {a.score ?? '—'}/{a.maxScore ?? '—'} ({a.pct ?? '—'}%)
+                        {a.durationMinutes != null ? ` · ${a.durationMinutes} min` : ''}
+                        {a.autoSubmitted ? ' · auto-submitted' : ''}
+                      </p>
+                    </div>
+                    <Badge tone={resultTone(a.result)}>{a.result ?? a.status.replace(/_/g, ' ')}</Badge>
+                  </div>
+                  {a.responses.length ? (
+                    <Table className="min-w-0">
+                      <TableHeader>
+                        <TableRow className="hover:bg-transparent">
+                          <TableHead>Question</TableHead>
+                          <TableHead>Answer</TableHead>
+                          <TableHead className="whitespace-nowrap">Result</TableHead>
+                          <TableHead className="whitespace-nowrap">Time</TableHead>
+                        </TableRow>
+                      </TableHeader>
+                      <TableBody>
+                        {a.responses.map((r) => (
+                          <TableRow key={r.id}>
+                            <TableCell className="max-w-xs font-medium">{r.questionText}</TableCell>
+                            <TableCell className="max-w-sm break-words text-muted-foreground">
+                              {formatAnswer(r.answer)}
+                            </TableCell>
+                            <TableCell className="whitespace-nowrap">
+                              {r.isCorrect == null ? (
+                                <Badge>{r.needsReview ? 'review' : 'n/a'}</Badge>
+                              ) : r.isCorrect ? (
+                                <span className="inline-flex items-center gap-1 text-sm font-medium text-emerald-700 dark:text-emerald-400">
+                                  <CheckCircle2 className="h-3.5 w-3.5" />
+                                  Correct
+                                </span>
+                              ) : (
+                                <span className="inline-flex items-center gap-1 text-sm font-medium text-destructive">
+                                  <XCircle className="h-3.5 w-3.5" />
+                                  Wrong
+                                </span>
+                              )}
+                            </TableCell>
+                            <TableCell className="whitespace-nowrap text-muted-foreground">
+                              {formatDuration(r.timeSpentMs)}
+                            </TableCell>
+                          </TableRow>
+                        ))}
+                      </TableBody>
+                    </Table>
+                  ) : (
+                    <p className="px-5 py-4 text-sm text-muted-foreground">No responses recorded.</p>
+                  )}
+                </div>
+              ))}
+              {!detail.data.attempts.length ? (
+                <p className="rounded-xl border border-dashed border-border px-5 py-8 text-center text-sm text-muted-foreground">
+                  No attempts yet.
+                </p>
+              ) : null}
+            </section>
           </CardContent>
         </Card>
       ) : null}
@@ -493,120 +557,142 @@ function ReportTable({
   type,
   rows,
   onSelectStudent,
+  footer,
 }: {
   type: ReportType;
   rows: Record<string, unknown>[];
   onSelectStudent: (id: string) => void;
+  footer?: ReactNode;
 }) {
   if (!rows.length) {
-    return <p className="text-sm text-muted-foreground">No rows.</p>;
+    return (
+      <div className="rounded-xl border border-dashed border-border bg-card px-4 py-10 text-center text-sm text-muted-foreground">
+        No rows for this report.
+      </div>
+    );
   }
+
+  let body: ReactNode;
 
   if (type === 'question') {
-    return (
-      <table className="w-full text-left text-sm">
-        <thead>
-          <tr className="border-b border-border text-muted-foreground">
-            <th className="py-2">Question</th>
-            <th>Subject</th>
-            <th>Attempts</th>
-            <th>Accuracy</th>
-            <th>Avg time</th>
-            <th>Review</th>
-          </tr>
-        </thead>
-        <tbody>
+    body = (
+      <Table>
+        <TableHeader>
+          <TableRow className="hover:bg-transparent">
+            <TableHead>Question</TableHead>
+            <TableHead>Subject</TableHead>
+            <TableHead className="whitespace-nowrap">Attempts</TableHead>
+            <TableHead className="whitespace-nowrap">Accuracy</TableHead>
+            <TableHead className="whitespace-nowrap">Avg time</TableHead>
+            <TableHead className="whitespace-nowrap">Review</TableHead>
+          </TableRow>
+        </TableHeader>
+        <TableBody>
           {rows.map((r) => (
-            <tr key={String(r.id)} className="border-b border-border">
-              <td className="max-w-xs truncate py-2" title={String(r.text ?? '')}>
+            <TableRow key={String(r.id)}>
+              <TableCell className="max-w-[16rem] truncate font-medium" title={String(r.text ?? '')}>
                 {String(r.text ?? '')}
-              </td>
-              <td>{(r.subject as { name?: string })?.name}</td>
-              <td>{String(r.attempts ?? 0)}</td>
-              <td>{r.accuracyPct != null ? `${String(r.accuracyPct)}%` : '—'}</td>
-              <td>{formatDuration(typeof r.avgTimeMs === 'number' ? r.avgTimeMs : null)}</td>
-              <td>{String(r.needsReviewCount ?? 0)}</td>
-            </tr>
+              </TableCell>
+              <TableCell className="whitespace-nowrap">
+                {(r.subject as { name?: string })?.name}
+              </TableCell>
+              <TableCell className="whitespace-nowrap">{String(r.attempts ?? 0)}</TableCell>
+              <TableCell className="whitespace-nowrap">
+                {r.accuracyPct != null ? `${String(r.accuracyPct)}%` : '—'}
+              </TableCell>
+              <TableCell className="whitespace-nowrap">
+                {formatDuration(typeof r.avgTimeMs === 'number' ? r.avgTimeMs : null)}
+              </TableCell>
+              <TableCell className="whitespace-nowrap">{String(r.needsReviewCount ?? 0)}</TableCell>
+            </TableRow>
           ))}
-        </tbody>
-      </table>
+        </TableBody>
+      </Table>
     );
-  }
-
-  if (type === 'subject') {
-    return (
-      <table className="w-full text-left text-sm">
-        <thead>
-          <tr className="border-b border-border text-muted-foreground">
-            <th className="py-2">Student</th>
-            <th>Reg ID</th>
-            <th>Score</th>
-            <th>Result</th>
-            <th>Time</th>
-            <th>Status</th>
-          </tr>
-        </thead>
-        <tbody>
+  } else if (type === 'subject') {
+    body = (
+      <Table>
+        <TableHeader>
+          <TableRow className="hover:bg-transparent">
+            <TableHead>Student</TableHead>
+            <TableHead className="whitespace-nowrap">Reg ID</TableHead>
+            <TableHead className="whitespace-nowrap">Score</TableHead>
+            <TableHead className="whitespace-nowrap">Result</TableHead>
+            <TableHead className="whitespace-nowrap">Time</TableHead>
+            <TableHead className="whitespace-nowrap">Status</TableHead>
+          </TableRow>
+        </TableHeader>
+        <TableBody>
           {rows.map((r) => (
-            <tr
+            <TableRow
               key={String(r.attemptId)}
-              className="cursor-pointer border-b border-border hover:bg-accent/50"
+              className="cursor-pointer"
               onClick={() => onSelectStudent(String(r.studentId))}
             >
-              <td className="py-2">{String(r.name)}</td>
-              <td>{String(r.registrationId)}</td>
-              <td>
+              <TableCell className="font-medium">{String(r.name)}</TableCell>
+              <TableCell className="whitespace-nowrap">{String(r.registrationId)}</TableCell>
+              <TableCell className="whitespace-nowrap">
                 {String(r.score ?? '—')}/{String(r.maxScore ?? '—')} ({String(r.pct ?? '—')}%)
-              </td>
-              <td>
+              </TableCell>
+              <TableCell className="whitespace-nowrap">
                 <Badge tone={resultTone(r.result as string | null)}>{String(r.result ?? '—')}</Badge>
-              </td>
-              <td>{r.durationMinutes != null ? `${String(r.durationMinutes)} min` : '—'}</td>
-              <td>
+              </TableCell>
+              <TableCell className="whitespace-nowrap">
+                {r.durationMinutes != null ? `${String(r.durationMinutes)} min` : '—'}
+              </TableCell>
+              <TableCell className="whitespace-nowrap">
                 {String(r.status)}
                 {r.autoSubmitted ? ' (auto)' : ''}
-              </td>
-            </tr>
+              </TableCell>
+            </TableRow>
           ))}
-        </tbody>
-      </table>
+        </TableBody>
+      </Table>
+    );
+  } else {
+    body = (
+      <Table>
+        <TableHeader>
+          <TableRow className="hover:bg-transparent">
+            <TableHead>Student</TableHead>
+            <TableHead className="whitespace-nowrap">Reg ID</TableHead>
+            <TableHead className="whitespace-nowrap">Subjects</TableHead>
+            <TableHead className="whitespace-nowrap">Overall</TableHead>
+            <TableHead className="whitespace-nowrap">Result</TableHead>
+            <TableHead className="whitespace-nowrap">Status</TableHead>
+          </TableRow>
+        </TableHeader>
+        <TableBody>
+          {rows.map((r) => (
+            <TableRow
+              key={String(r.id)}
+              className="cursor-pointer"
+              onClick={() => onSelectStudent(String(r.id))}
+            >
+              <TableCell className="font-medium">{String(r.name)}</TableCell>
+              <TableCell className="whitespace-nowrap">{String(r.registrationId)}</TableCell>
+              <TableCell className="whitespace-nowrap">
+                {String(r.subjectsCompleted ?? 0)}
+                {r.totalSubjects != null ? ` / ${String(r.totalSubjects)}` : ''}
+              </TableCell>
+              <TableCell className="whitespace-nowrap">
+                {r.overallPct != null ? `${String(r.overallPct)}%` : '—'}
+              </TableCell>
+              <TableCell className="whitespace-nowrap">
+                <Badge tone={resultTone(r.result as string | null)}>{String(r.result ?? '—')}</Badge>
+              </TableCell>
+              <TableCell className="whitespace-nowrap">{String(r.status ?? '—')}</TableCell>
+            </TableRow>
+          ))}
+        </TableBody>
+      </Table>
     );
   }
 
-  // students | grade | assessment
   return (
-    <table className="w-full text-left text-sm">
-      <thead>
-        <tr className="border-b border-border text-muted-foreground">
-          <th className="py-2">Student</th>
-          <th>Reg ID</th>
-          <th>Subjects</th>
-          <th>Overall</th>
-          <th>Result</th>
-          <th>Status</th>
-        </tr>
-      </thead>
-      <tbody>
-        {rows.map((r) => (
-          <tr
-            key={String(r.id)}
-            className="cursor-pointer border-b border-border hover:bg-accent/50"
-            onClick={() => onSelectStudent(String(r.id))}
-          >
-            <td className="py-2">{String(r.name)}</td>
-            <td>{String(r.registrationId)}</td>
-            <td>
-              {String(r.subjectsCompleted ?? 0)}
-              {r.totalSubjects != null ? ` / ${String(r.totalSubjects)}` : ''}
-            </td>
-            <td>{r.overallPct != null ? `${String(r.overallPct)}%` : '—'}</td>
-            <td>
-              <Badge tone={resultTone(r.result as string | null)}>{String(r.result ?? '—')}</Badge>
-            </td>
-            <td>{String(r.status ?? '—')}</td>
-          </tr>
-        ))}
-      </tbody>
-    </table>
+    <div className="overflow-hidden rounded-xl border border-border bg-card">
+      {body}
+      {footer}
+    </div>
   );
 }

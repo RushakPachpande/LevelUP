@@ -4,16 +4,16 @@ overview: Make notifications visible via a real dropdown, nest question manageme
 todos:
   - id: notifications-dropdown
     content: NotificationBell dropdown list + mark-one/mark-all; fan-out admin events
-    status: pending
+    status: completed
   - id: assessments-rounds-nav
     content: Nest Assessments → detail rounds → questions; remove Questions tab
-    status: pending
+    status: completed
   - id: question-option-editor
     content: Type-specific option rows with radio/checkbox; scrollable sheet form
-    status: pending
+    status: completed
   - id: isolation-uniqueness
     content: Harden grade/subject filters + unique constraints and 409 messages
-    status: pending
+    status: completed
 isProject: false
 ---
 

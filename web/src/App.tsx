@@ -13,8 +13,10 @@ import { AdminDashboardPage } from '@/pages/admin/dashboard';
 import { StudentsPage } from '@/pages/admin/students';
 import { QuestionsPage } from '@/pages/admin/questions';
 import { AssessmentsPage } from '@/pages/admin/assessments';
+import { AssessmentDetailPage } from '@/pages/admin/assessment-detail';
 import { ReportsPage } from '@/pages/admin/reports';
 import { SettingsPage } from '@/pages/admin/settings';
+import { UsersPage } from '@/pages/admin/users';
 
 const qc = new QueryClient({
   defaultOptions: {
@@ -49,8 +51,14 @@ export default function App() {
               <Route path="/admin" element={<AdminLayout />}>
                 <Route index element={<AdminDashboardPage />} />
                 <Route path="students" element={<StudentsPage />} />
-                <Route path="questions" element={<QuestionsPage />} />
+                <Route path="questions" element={<Navigate to="/admin/assessments" replace />} />
                 <Route path="assessments" element={<AssessmentsPage />} />
+                <Route path="assessments/:assessmentId" element={<AssessmentDetailPage />} />
+                <Route
+                  path="assessments/:assessmentId/rounds/:subjectId/questions"
+                  element={<QuestionsPage />}
+                />
+                <Route path="users" element={<UsersPage />} />
                 <Route path="reports" element={<ReportsPage />} />
                 <Route path="settings" element={<SettingsPage />} />
               </Route>

@@ -60,7 +60,7 @@ export function AdminLoginPage() {
       <Card className="border-border/80 shadow-md">
         <CardHeader>
           <CardTitle>Sign in</CardTitle>
-          <CardDescription>Use your school admin email and password.</CardDescription>
+          <CardDescription>Use your admin email and password.</CardDescription>
         </CardHeader>
         <CardContent>
           <form className="space-y-4" onSubmit={submit}>

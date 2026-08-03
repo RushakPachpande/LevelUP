@@ -47,5 +47,5 @@ export function requireRoles(...roles: JwtRole[]) {
   };
 }
 
-export const requireAdmin = requireRoles('platform_admin', 'school_admin');
+export const requireAdmin = requireRoles('admin');
 export const requireStudent = requireRoles('student');

@@ -18,6 +18,7 @@ export function DataTable<T extends { id?: string }>({
   emptyDescription,
   emptyAction,
   onRowClick,
+  footer,
 }: {
   columns: Column<T>[];
   rows: T[];
@@ -26,13 +27,14 @@ export function DataTable<T extends { id?: string }>({
   emptyDescription?: string;
   emptyAction?: ReactNode;
   onRowClick?: (row: T) => void;
+  footer?: ReactNode;
 }) {
   if (loading) {
     return (
-      <div className="rounded-xl border border-border bg-card">
+      <div className="overflow-hidden rounded-xl border border-border bg-card shadow-sm">
         <Table>
           <TableHeader>
-            <TableRow>
+            <TableRow className="hover:bg-transparent">
               {columns.map((c) => (
                 <TableHead key={c.key}>{c.header}</TableHead>
               ))}
@@ -40,10 +42,10 @@ export function DataTable<T extends { id?: string }>({
           </TableHeader>
           <TableBody>
             {Array.from({ length: 6 }).map((_, i) => (
-              <TableRow key={i}>
+              <TableRow key={i} className="hover:bg-transparent">
                 {columns.map((c) => (
                   <TableCell key={c.key}>
-                    <Skeleton className="h-4 w-24" />
+                    <Skeleton className="h-4 w-28" />
                   </TableCell>
                 ))}
               </TableRow>
@@ -65,10 +67,10 @@ export function DataTable<T extends { id?: string }>({
   }
 
   return (
-    <div className="rounded-xl border border-border bg-card">
+    <div className="overflow-hidden rounded-xl border border-border bg-card shadow-sm">
       <Table>
         <TableHeader>
-          <TableRow>
+          <TableRow className="hover:bg-transparent">
             {columns.map((c) => (
               <TableHead key={c.key} className={c.className}>
                 {c.header}
@@ -92,6 +94,7 @@ export function DataTable<T extends { id?: string }>({
           ))}
         </TableBody>
       </Table>
+      {footer}
     </div>
   );
 }

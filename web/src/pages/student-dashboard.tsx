@@ -1,12 +1,16 @@
+import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Link, Navigate, useNavigate } from 'react-router-dom';
+import { LogOut } from 'lucide-react';
 import { api } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
+import { Avatar } from '@/components/ui/avatar';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { NotificationBell } from '@/components/notification-bell';
 import { ThemeToggle } from '@/components/theme-toggle';
+import { ConfirmDialog } from '@/components/confirm-dialog';
 
 type Dashboard = {
   student: { id: string; name: string; registrationId: string; status: string };
@@ -29,6 +33,8 @@ type Dashboard = {
 export function StudentDashboardPage() {
   const { token, user, logout } = useAuth();
   const nav = useNavigate();
+  const [logoutOpen, setLogoutOpen] = useState(false);
+  const [loggingOut, setLoggingOut] = useState(false);
   const { data, isLoading, error } = useQuery({
     queryKey: ['student-dashboard'],
     queryFn: () => api<Dashboard>('/api/attempts/dashboard', { token }),
@@ -63,11 +69,32 @@ export function StudentDashboardPage() {
         <div className="flex items-center gap-2">
           <ThemeToggle />
           <NotificationBell />
-          <Button variant="secondary" onClick={() => void logout()}>
+          <Avatar name={user.name} size="sm" />
+          <Button variant="outline" onClick={() => setLogoutOpen(true)}>
+            <LogOut className="h-4 w-4" />
             Log out
           </Button>
         </div>
       </header>
+
+      <ConfirmDialog
+        open={logoutOpen}
+        onOpenChange={setLogoutOpen}
+        title="Log out?"
+        description="You can sign back in with your Registration ID to resume if the assessment is still open."
+        confirmLabel="Log out"
+        variant="destructive"
+        loading={loggingOut}
+        onConfirm={async () => {
+          setLoggingOut(true);
+          try {
+            await logout();
+          } finally {
+            setLoggingOut(false);
+            setLogoutOpen(false);
+          }
+        }}
+      />
 
       {isLoading ? <p className="text-muted-foreground">Loading…</p> : null}
       {error ? <p className="text-destructive">Could not load dashboard.</p> : null}

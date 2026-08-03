@@ -13,6 +13,7 @@ import { settingsRouter } from './modules/settings/routes.js';
 import { notificationsRouter } from './modules/notifications/routes.js';
 import { attemptsRouter } from './modules/attempts/routes.js';
 import { reportsRouter } from './modules/reports/routes.js';
+import { usersRouter } from './modules/users/routes.js';
 
 export function createApp() {
   const app = express();
@@ -55,6 +56,7 @@ export function createApp() {
   app.use('/api/notifications', notificationsRouter);
   app.use('/api/attempts', attemptsRouter);
   app.use('/api/reports', reportsRouter);
+  app.use('/api/users', usersRouter);
 
   app.use(errorHandler);
   return app;

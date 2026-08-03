@@ -3,10 +3,40 @@ import path from 'path';
 import { randomUUID } from 'crypto';
 import { env } from '../config/env.js';
 
+export type SaveOptions = {
+  /** Relative folder under upload root, e.g. `avatars/{userId}` or `questions/grade-5/...` */
+  subdir?: string;
+};
+
 export interface StorageProvider {
-  save(buffer: Buffer, filename: string, mimeType: string): Promise<{ key: string; url: string }>;
+  save(
+    buffer: Buffer,
+    filename: string,
+    mimeType: string,
+    options?: SaveOptions,
+  ): Promise<{ key: string; url: string }>;
   delete(key: string): Promise<void>;
   getPublicUrl(key: string): string;
+}
+
+function sanitizeSegment(value: string, fallback = 'item'): string {
+  const slug = value
+    .toLowerCase()
+    .trim()
+    .replace(/[^a-z0-9._-]+/g, '-')
+    .replace(/\.\./g, '')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 80);
+  return slug || fallback;
+}
+
+export function assessmentSlug(name: string, id: string): string {
+  const short = id.replace(/-/g, '').slice(0, 4);
+  return `${sanitizeSegment(name, 'assessment')}-${short}`;
+}
+
+export function subjectCodeSegment(code: string): string {
+  return sanitizeSegment(code, 'subject');
 }
 
 class LocalStorageProvider implements StorageProvider {
@@ -16,28 +46,45 @@ class LocalStorageProvider implements StorageProvider {
     this.root = path.resolve(root);
   }
 
-  async ensureDir() {
-    await fs.mkdir(this.root, { recursive: true });
+  async ensureDir(dir: string) {
+    await fs.mkdir(dir, { recursive: true });
   }
 
-  async save(buffer: Buffer, filename: string, _mimeType: string) {
-    await this.ensureDir();
+  private resolveSafe(key: string) {
+    const resolved = path.resolve(this.root, key);
+    if (!resolved.startsWith(this.root + path.sep) && resolved !== this.root) {
+      throw new Error('Invalid storage key');
+    }
+    return resolved;
+  }
+
+  async save(buffer: Buffer, filename: string, _mimeType: string, options?: SaveOptions) {
     const ext = path.extname(filename) || '';
-    const key = `${randomUUID()}${ext}`;
-    await fs.writeFile(path.join(this.root, key), buffer);
+    const fileName = `${randomUUID()}${ext}`;
+    const subdir = options?.subdir
+      ? options.subdir
+          .split(/[/\\]+/)
+          .filter(Boolean)
+          .map((s) => sanitizeSegment(s, 'x'))
+          .join('/')
+      : '';
+    const key = subdir ? `${subdir}/${fileName}` : fileName;
+    const fullPath = this.resolveSafe(key);
+    await this.ensureDir(path.dirname(fullPath));
+    await fs.writeFile(fullPath, buffer);
     return { key, url: this.getPublicUrl(key) };
   }
 
   async delete(key: string) {
     try {
-      await fs.unlink(path.join(this.root, key));
+      await fs.unlink(this.resolveSafe(key));
     } catch {
       // ignore missing
     }
   }
 
   getPublicUrl(key: string) {
-    return `/uploads/${key}`;
+    return `/uploads/${key.replace(/\\/g, '/')}`;
   }
 }
 
@@ -56,3 +103,12 @@ class S3StorageProviderStub implements StorageProvider {
 
 export const storage: StorageProvider =
   env.STORAGE_PROVIDER === 's3' ? new S3StorageProviderStub() : new LocalStorageProvider(env.UPLOAD_DIR);
+
+/** Extract storage key from a public /uploads/... url if local. */
+export function keyFromUploadUrl(url?: string | null): string | null {
+  if (!url) return null;
+  const marker = '/uploads/';
+  const idx = url.indexOf(marker);
+  if (idx === -1) return null;
+  return url.slice(idx + marker.length).split('?')[0] || null;
+}

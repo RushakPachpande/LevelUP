@@ -54,7 +54,7 @@ async function main() {
       email: 'admin@levelup.local',
       passwordHash,
       name: 'Demo Admin',
-      role: 'school_admin',
+      role: 'admin',
       schoolId: school.id,
     },
   });

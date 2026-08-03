@@ -9,6 +9,7 @@ import { AppError } from '../../lib/errors.js';
 import { validateBody } from '../../middleware/validate.js';
 import { AuthedRequest, requireAuth, requireAdmin } from '../../middleware/auth.js';
 import { createNotification } from '../../lib/notifications.js';
+import { getDefaultSchoolId } from '../../lib/default-school.js';
 
 const studentLoginSchema = z.object({
   registrationId: z.string().min(1),
@@ -28,7 +29,10 @@ authRouter.post('/student/login', validateBody(studentLoginSchema), async (req, 
   try {
     const { registrationId, force } = req.body as z.infer<typeof studentLoginSchema>;
     const student = await prisma.student.findFirst({
-      where: { registrationId: registrationId.trim(), isActive: true },
+      where: {
+        registrationId: { equals: registrationId.trim(), mode: 'insensitive' },
+        isActive: true,
+      },
       include: { grade: true, school: true },
     });
 
@@ -46,15 +50,20 @@ authRouter.post('/student/login', validateBody(studentLoginSchema), async (req, 
     });
 
     if (!assessment) {
-      throw new AppError(401, 'Invalid credentials');
+      throw new AppError(403, 'No assessment is available for your grade yet.', 'NO_ASSESSMENT');
     }
 
     const now = new Date();
     if (assessment.startsAt && assessment.startsAt > now) {
-      throw new AppError(401, 'Invalid credentials');
+      throw new AppError(403, 'The assessment has not started yet.', 'ASSESSMENT_NOT_STARTED');
     }
     if (assessment.endsAt && assessment.endsAt < now) {
-      throw new AppError(401, 'Invalid credentials');
+      const priorAttempts = await prisma.subjectAttempt.count({
+        where: { studentId: student.id, assessmentId: assessment.id },
+      });
+      if (priorAttempts === 0) {
+        throw new AppError(403, 'The assessment window has ended.', 'ASSESSMENT_ENDED');
+      }
     }
 
     // Active session = logged in recently with sessionVersion already issued
@@ -136,6 +145,11 @@ authRouter.post('/admin/login', validateBody(adminLoginSchema), async (req, res,
       });
     }
 
+    const schoolId = user.schoolId ?? (await getDefaultSchoolId());
+    if (!user.schoolId) {
+      await prisma.user.update({ where: { id: user.id }, data: { schoolId } });
+    }
+
     const updated = await prisma.user.update({
       where: { id: user.id },
       data: { sessionVersion: { increment: 1 }, lastLoginAt: now },
@@ -143,8 +157,8 @@ authRouter.post('/admin/login', validateBody(adminLoginSchema), async (req, res,
 
     const token = signToken({
       sub: updated.id,
-      role: updated.role,
-      schoolId: updated.schoolId,
+      role: 'admin',
+      schoolId,
       sessionVersion: updated.sessionVersion,
       typ: 'admin',
     });
@@ -155,8 +169,9 @@ authRouter.post('/admin/login', validateBody(adminLoginSchema), async (req, res,
         id: user.id,
         email: user.email,
         name: user.name,
-        role: user.role,
-        schoolId: user.schoolId,
+        role: 'admin',
+        schoolId,
+        avatarUrl: user.avatarUrl,
         totpEnabled: user.totpEnabled,
       },
     });
@@ -211,8 +226,9 @@ authRouter.get('/me', requireAuth, async (req: AuthedRequest, res, next) => {
         id: user.id,
         email: user.email,
         name: user.name,
-        role: user.role,
+        role: 'admin',
         schoolId: user.schoolId,
+        avatarUrl: user.avatarUrl,
         totpEnabled: user.totpEnabled,
       },
     });
@@ -221,16 +237,66 @@ authRouter.get('/me', requireAuth, async (req: AuthedRequest, res, next) => {
   }
 });
 
-authRouter.post('/admin/totp/setup', requireAuth, requireAdmin, async (req: AuthedRequest, res, next) => {
+const totpSetupSchema = z.object({
+  /** Required when MFA is already enabled — proves possession of current authenticator before rotation. */
+  password: z.string().optional(),
+  code: z.string().min(6).max(8).optional(),
+});
+
+authRouter.post(
+  '/admin/totp/setup',
+  requireAuth,
+  requireAdmin,
+  validateBody(totpSetupSchema),
+  async (req: AuthedRequest, res, next) => {
+    try {
+      const user = await prisma.user.findUnique({ where: { id: req.auth!.sub } });
+      if (!user) throw new AppError(401, 'Unauthorized');
+
+      // Never overwrite an active secret until the new one is verified.
+      if (user.totpEnabled && user.totpSecret) {
+        const { password, code } = req.body as z.infer<typeof totpSetupSchema>;
+        if (!password || !code) {
+          throw new AppError(
+            400,
+            'Authenticator is already enabled. Enter your password and a current code to replace it.',
+            'TOTP_REPLACE_REQUIRED',
+          );
+        }
+        const ok = await bcrypt.compare(password, user.passwordHash);
+        if (!ok) throw new AppError(401, 'Invalid credentials');
+        if (!authenticator.check(code, user.totpSecret)) {
+          throw new AppError(400, 'Invalid authenticator code');
+        }
+      }
+
+      const pending = authenticator.generateSecret();
+      await prisma.user.update({
+        where: { id: user.id },
+        // Keep totpSecret + totpEnabled intact until /enable succeeds.
+        data: { totpPendingSecret: pending },
+      });
+      const otpauth = authenticator.keyuri(user.email, 'LevelUp', pending);
+      const qr = await QRCode.toDataURL(otpauth);
+      res.json({
+        secret: pending,
+        otpauth,
+        qr,
+        replacing: Boolean(user.totpEnabled),
+      });
+    } catch (err) {
+      next(err);
+    }
+  },
+);
+
+authRouter.post('/admin/totp/setup/cancel', requireAuth, requireAdmin, async (req: AuthedRequest, res, next) => {
   try {
-    const secret = authenticator.generateSecret();
-    const user = await prisma.user.update({
+    await prisma.user.update({
       where: { id: req.auth!.sub },
-      data: { totpSecret: secret, totpEnabled: false },
+      data: { totpPendingSecret: null },
     });
-    const otpauth = authenticator.keyuri(user.email, 'LevelUp', secret);
-    const qr = await QRCode.toDataURL(otpauth);
-    res.json({ secret, otpauth, qr });
+    res.json({ ok: true });
   } catch (err) {
     next(err);
   }
@@ -244,22 +310,32 @@ authRouter.post(
   async (req: AuthedRequest, res, next) => {
     try {
       const user = await prisma.user.findUnique({ where: { id: req.auth!.sub } });
-      if (!user?.totpSecret) throw new AppError(400, 'Run setup first');
-      const valid = authenticator.check(req.body.code, user.totpSecret);
+      if (!user?.totpPendingSecret) {
+        throw new AppError(400, 'No pending authenticator setup. Start setup again.');
+      }
+      const valid = authenticator.check(req.body.code, user.totpPendingSecret);
       if (!valid) throw new AppError(400, 'Invalid code');
+
+      const wasEnabled = user.totpEnabled;
       await prisma.user.update({
         where: { id: user.id },
-        data: { totpEnabled: true },
+        data: {
+          totpSecret: user.totpPendingSecret,
+          totpPendingSecret: null,
+          totpEnabled: true,
+        },
       });
       await createNotification({
         schoolId: user.schoolId ?? (await getDefaultSchoolId()),
         targetType: 'user',
         targetId: user.id,
         type: 'security',
-        title: 'Authenticator enabled',
-        body: 'Two-factor authentication is now active on your account.',
+        title: wasEnabled ? 'Authenticator replaced' : 'Authenticator enabled',
+        body: wasEnabled
+          ? 'Your authenticator app was replaced successfully.'
+          : 'Two-factor authentication is now active on your account.',
       });
-      res.json({ ok: true });
+      res.json({ ok: true, totpEnabled: true });
     } catch (err) {
       next(err);
     }
@@ -275,25 +351,22 @@ authRouter.post(
     try {
       const user = await prisma.user.findUnique({ where: { id: req.auth!.sub } });
       if (!user) throw new AppError(401, 'Unauthorized');
+      if (!user.totpEnabled || !user.totpSecret) {
+        throw new AppError(400, 'Authenticator is not enabled');
+      }
       const ok = await bcrypt.compare(req.body.password, user.passwordHash);
       if (!ok) throw new AppError(401, 'Invalid credentials');
-      if (user.totpEnabled) {
-        const valid = authenticator.check(req.body.code, user.totpSecret ?? '');
-        if (!valid) throw new AppError(400, 'Invalid code');
+      if (!authenticator.check(req.body.code, user.totpSecret)) {
+        throw new AppError(400, 'Invalid authenticator code');
       }
       await prisma.user.update({
         where: { id: user.id },
-        data: { totpEnabled: false, totpSecret: null },
+        data: { totpEnabled: false, totpSecret: null, totpPendingSecret: null },
       });
-      res.json({ ok: true });
+      res.json({ ok: true, totpEnabled: false });
     } catch (err) {
       next(err);
     }
   },
 );
 
-async function getDefaultSchoolId() {
-  const school = await prisma.school.findFirst({ orderBy: { createdAt: 'asc' } });
-  if (!school) throw new AppError(500, 'No school configured');
-  return school.id;
-}

@@ -8,8 +8,7 @@ datasource db {
 }
 
 enum Role {
-  platform_admin
-  school_admin
+  admin
 }
 
 enum QuestionType {
@@ -94,6 +93,7 @@ model Grade {
   assessments Assessment[]
 
   @@unique([schoolId, level])
+  @@unique([schoolId, label])
   @@index([schoolId, sortOrder])
   @@map("grades")
 }
@@ -114,6 +114,7 @@ model Subject {
   attempts           SubjectAttempt[]
 
   @@unique([schoolId, code])
+  @@unique([schoolId, name])
   @@index([schoolId, sortOrder])
   @@map("subjects")
 }
@@ -123,13 +124,15 @@ model User {
   email          String    @unique
   passwordHash   String    @map("password_hash")
   name           String
-  role           Role
+  role           Role      @default(admin)
   schoolId       String?   @map("school_id")
+  avatarUrl      String?   @map("avatar_url")
   isActive       Boolean   @default(true) @map("is_active")
   sessionVersion Int       @default(0) @map("session_version")
   lastLoginAt    DateTime? @map("last_login_at")
-  totpSecret     String?   @map("totp_secret")
-  totpEnabled    Boolean   @default(false) @map("totp_enabled")
+  totpSecret        String?  @map("totp_secret")
+  totpPendingSecret String?  @map("totp_pending_secret")
+  totpEnabled       Boolean  @default(false) @map("totp_enabled")
   createdAt      DateTime  @default(now()) @map("created_at")
   updatedAt      DateTime  @updatedAt @map("updated_at")
 

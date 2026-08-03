@@ -1,7 +1,7 @@
 import jwt from 'jsonwebtoken';
 import { env } from '../config/env.js';
 
-export type JwtRole = 'student' | 'platform_admin' | 'school_admin';
+export type JwtRole = 'student' | 'admin';
 
 export type JwtPayload = {
   sub: string;
