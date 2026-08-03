@@ -85,16 +85,22 @@ Web: http://localhost:5173
 
 ---
 
-## Optional: OpenRouter AI scoring
+## Optional: OpenRouter AI scoring (short / long text)
 
-In `api/.env`:
+Subjective answers (`short_text` / `long_text`) are graded in this order:
+
+1. **Local heuristic** — normalized contains / keyword / typo similarity (no API call)
+2. **OpenRouter** — semantic grade when the heuristic is inconclusive
+3. **Score bands** — ≥ 0.65 auto-pass, ≤ 0.35 auto-fail, middle band → admin review queue
+
+Set in `api/.env` (required for AI auto-grading at scale):
 
 ```
 OPENROUTER_API_KEY=sk-or-...
 OPENROUTER_MODEL=openai/gpt-4o-mini
 ```
 
-Without a key, short/long text answers go to the admin review queue only.
+Without `OPENROUTER_API_KEY`, clear local matches still auto-pass; everything else stays in the admin **Subjective review queue** on Reports.
 
 ---
 

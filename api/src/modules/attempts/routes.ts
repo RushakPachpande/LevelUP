@@ -4,7 +4,7 @@ import { prisma } from '../../lib/prisma.js';
 import { AppError } from '../../lib/errors.js';
 import { validateBody } from '../../middleware/validate.js';
 import { AuthedRequest, requireAuth, requireStudent } from '../../middleware/auth.js';
-import { scoreObjective, scoreWithOpenRouter } from '../../lib/scoring.js';
+import { scoreObjective, scoreSubjectiveText, scoreWithOpenRouter } from '../../lib/scoring.js';
 import { env } from '../../config/env.js';
 import { createNotification, notifySchoolAdmins } from '../../lib/notifications.js';
 
@@ -333,20 +333,37 @@ attemptsRouter.post(
       let aiScore: number | null = null;
       let aiFeedback: string | null = null;
 
-      if (needsReview && env.OPENROUTER_API_KEY) {
+      if (needsReview && (question.type === 'short_text' || question.type === 'long_text')) {
+        const content = question.content as { text?: string };
+        const graded = await scoreSubjectiveText({
+          apiKey: env.OPENROUTER_API_KEY,
+          model: env.OPENROUTER_MODEL,
+          questionText: content.text ?? '',
+          questionType: question.type,
+          correctAnswer: question.correctAnswer,
+          studentAnswer: req.body.answer,
+        });
+        isCorrect = graded.isCorrect;
+        needsReview = graded.needsReview;
+        aiScore = graded.aiScore;
+        aiFeedback = graded.aiFeedback;
+      } else if (needsReview && env.OPENROUTER_API_KEY) {
+        // Other subjective types (if any) — legacy OpenRouter path
         const content = question.content as { text?: string };
         const ai = await scoreWithOpenRouter({
           apiKey: env.OPENROUTER_API_KEY,
           model: env.OPENROUTER_MODEL,
           questionText: content.text ?? '',
+          questionType: question.type,
           correctAnswer: question.correctAnswer,
           studentAnswer: req.body.answer,
         });
         if (ai) {
           aiScore = ai.score;
           aiFeedback = ai.feedback;
-          isCorrect = ai.score >= 0.7;
-          needsReview = ai.score < 0.7;
+          isCorrect = ai.score >= 0.65;
+          needsReview = ai.score > 0.35 && ai.score < 0.65;
+          if (ai.score <= 0.35) isCorrect = false;
         }
       }
 

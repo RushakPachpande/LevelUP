@@ -13,6 +13,9 @@ export function mapPrismaError(err: unknown): unknown {
     if (fields.includes('code') || fields.some((f) => f.includes('code'))) {
       return new AppError(409, 'A subject with this code already exists', 'DUPLICATE');
     }
+    if (fields.includes('registrationId') || fields.some((f) => f.includes('registration'))) {
+      return new AppError(409, 'Registration ID already exists', 'DUPLICATE');
+    }
     if (fields.includes('name') || fields.some((f) => f.includes('name'))) {
       return new AppError(409, 'A subject with this name already exists', 'DUPLICATE');
     }

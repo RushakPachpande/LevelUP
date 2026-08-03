@@ -4,16 +4,16 @@ overview: Add student edit with strict RegID validation, redesign the student da
 todos:
   - id: student-edit-regid
     content: RegID validation + Students edit Dialog (name/email/phone/grade/status/regId)
-    status: pending
+    status: completed
   - id: student-dashboard-ui
     content: "Restyle /student dashboard: header, assessment panel, subject rounds, skeletons"
-    status: pending
+    status: completed
   - id: ai-text-scoring
     content: Heuristic + improved OpenRouter prompt + pass/fail/review bands for short/long text
-    status: pending
+    status: completed
   - id: docs-openrouter
     content: Note OPENROUTER_API_KEY requirement for subjective auto-grade in HOW-TO-RUN
-    status: pending
+    status: completed
 isProject: false
 ---
 

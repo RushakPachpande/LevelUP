@@ -36,6 +36,13 @@ import {
 } from '@/components/ui/dropdown-menu';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog';
+import {
   Sheet,
   SheetBody,
   SheetContent,
@@ -45,6 +52,7 @@ import {
   SheetTitle,
 } from '@/components/ui/sheet';
 import { UPLOAD_LIMITS, assertFileSize, formatMb } from '@/lib/upload-limits';
+import { REG_ID_HINT, REG_ID_MAX, isValidRegistrationId } from '@/lib/registration-id';
 
 type Student = {
   id: string;
@@ -63,6 +71,7 @@ type StudentForm = {
   email: string;
   phone: string;
   gradeId: string;
+  isActive: boolean;
 };
 
 const emptyForm: StudentForm = {
@@ -71,6 +80,7 @@ const emptyForm: StudentForm = {
   email: '',
   phone: '',
   gradeId: '',
+  isActive: true,
 };
 
 export function StudentsPage() {
@@ -84,8 +94,8 @@ export function StudentsPage() {
   const [page, setPage] = useState(1);
   const [limit, setLimit] = useState(20);
 
-  const [sheetOpen, setSheetOpen] = useState(false);
-  const [editing, setEditing] = useState<Student | null>(null);
+  const [createOpen, setCreateOpen] = useState(false);
+  const [editTarget, setEditTarget] = useState<Student | null>(null);
   const [form, setForm] = useState<StudentForm>(emptyForm);
   const [importing, setImporting] = useState(false);
   const [deactivateTarget, setDeactivateTarget] = useState<Student | null>(null);
@@ -118,34 +128,49 @@ export function StudentsPage() {
     },
   });
 
-  const saveMut = useMutation({
-    mutationFn: () => {
-      const body = {
-        registrationId: form.registrationId.trim(),
-        name: form.name.trim(),
-        email: form.email.trim() || null,
-        phone: form.phone.trim() || null,
-        gradeId: form.gradeId,
-      };
-      if (editing) {
-        return api<{ student: Student }>(`/api/students/${editing.id}`, {
-          method: 'PATCH',
-          token,
-          body: JSON.stringify(body),
-        });
-      }
-      return api<{ student: Student }>('/api/students', {
+  const createMut = useMutation({
+    mutationFn: () =>
+      api<{ student: Student }>('/api/students', {
         method: 'POST',
         token,
-        body: JSON.stringify(body),
-      });
-    },
+        body: JSON.stringify({
+          registrationId: form.registrationId.trim(),
+          name: form.name.trim(),
+          email: form.email.trim() || null,
+          phone: form.phone.trim() || null,
+          gradeId: form.gradeId,
+          isActive: true,
+        }),
+      }),
     onSuccess: () => {
-      toast.success(editing ? 'Student updated' : 'Student created');
+      toast.success('Student created');
       qc.invalidateQueries({ queryKey: ['students'] });
-      closeSheet();
+      closeCreate();
     },
-    onError: (e: Error) => toast.error(e.message || 'Save failed'),
+    onError: (e: Error) => toast.error(e.message || 'Create failed'),
+  });
+
+  const editMut = useMutation({
+    mutationFn: () =>
+      api<{ student: Student }>(`/api/students/${editTarget!.id}`, {
+        method: 'PATCH',
+        token,
+        body: JSON.stringify({
+          registrationId: form.registrationId.trim(),
+          name: form.name.trim(),
+          email: form.email.trim() || null,
+          phone: form.phone.trim() || null,
+          gradeId: form.gradeId,
+          isActive: form.isActive,
+        }),
+      }),
+    onSuccess: () => {
+      toast.success('Student updated');
+      qc.invalidateQueries({ queryKey: ['students'] });
+      setEditTarget(null);
+      setForm(emptyForm);
+    },
+    onError: (e: Error) => toast.error(e.message || 'Update failed'),
   });
 
   const toggleMut = useMutation({
@@ -164,30 +189,36 @@ export function StudentsPage() {
   });
 
   function openCreate() {
-    setEditing(null);
     setForm({
       ...emptyForm,
       gradeId: gradeFilter !== 'all' ? gradeFilter : activeGrades[0]?.id ?? '',
     });
-    setSheetOpen(true);
+    setCreateOpen(true);
   }
 
   function openEdit(s: Student) {
-    setEditing(s);
+    setEditTarget(s);
     setForm({
       registrationId: s.registrationId,
       name: s.name,
       email: s.email ?? '',
       phone: s.phone ?? '',
       gradeId: s.gradeId || s.grade.id,
+      isActive: s.isActive,
     });
-    setSheetOpen(true);
   }
 
-  function closeSheet() {
-    setSheetOpen(false);
-    setEditing(null);
+  function closeCreate() {
+    setCreateOpen(false);
     setForm(emptyForm);
+  }
+
+  function assertRegId(): boolean {
+    if (!isValidRegistrationId(form.registrationId)) {
+      toast.error(REG_ID_HINT);
+      return false;
+    }
+    return true;
   }
 
   async function importFile(file: File) {
@@ -294,13 +325,24 @@ export function StudentsPage() {
     [toggleMut],
   );
 
-  function onSave(e: FormEvent) {
+  function onCreate(e: FormEvent) {
     e.preventDefault();
     if (!form.gradeId) {
       toast.error('Select a grade');
       return;
     }
-    saveMut.mutate();
+    if (!assertRegId()) return;
+    createMut.mutate();
+  }
+
+  function onEdit(e: FormEvent) {
+    e.preventDefault();
+    if (!form.gradeId) {
+      toast.error('Select a grade');
+      return;
+    }
+    if (!assertRegId()) return;
+    editMut.mutate();
   }
 
   const total = students.data?.total ?? 0;
@@ -438,46 +480,142 @@ export function StudentsPage() {
         />
       )}
 
-      <Sheet
-        open={sheetOpen}
+      <Dialog
+        open={!!editTarget}
         onOpenChange={(open) => {
-          if (!open) closeSheet();
-          else setSheetOpen(true);
+          if (!open) {
+            setEditTarget(null);
+            setForm(emptyForm);
+          }
+        }}
+      >
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle>Edit student</DialogTitle>
+            <DialogDescription>
+              Update details including Registration ID (used for student sign-in).
+            </DialogDescription>
+          </DialogHeader>
+          <form className="space-y-4" onSubmit={onEdit}>
+            <div className="flex items-center gap-3 rounded-lg border border-border bg-muted/30 px-3 py-2.5">
+              <Avatar name={form.name || editTarget?.name} />
+              <div className="min-w-0">
+                <p className="truncate text-sm font-medium">{form.name || '—'}</p>
+                <p className="truncate font-mono text-xs text-muted-foreground">
+                  {form.registrationId || '—'}
+                </p>
+              </div>
+            </div>
+            <div className="space-y-2">
+              <Label htmlFor="edit-reg">Registration ID</Label>
+              <Input
+                id="edit-reg"
+                required
+                maxLength={REG_ID_MAX}
+                pattern="[A-Za-z0-9_-]{1,25}"
+                title={REG_ID_HINT}
+                value={form.registrationId}
+                onChange={(e) => setForm({ ...form, registrationId: e.target.value })}
+                autoComplete="off"
+              />
+              <p className="text-xs text-muted-foreground">{REG_ID_HINT}</p>
+            </div>
+            <div className="space-y-2">
+              <Label htmlFor="edit-name">Name</Label>
+              <Input
+                id="edit-name"
+                required
+                value={form.name}
+                onChange={(e) => setForm({ ...form, name: e.target.value })}
+              />
+            </div>
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              <div className="space-y-2">
+                <Label htmlFor="edit-email">Email</Label>
+                <Input
+                  id="edit-email"
+                  type="email"
+                  value={form.email}
+                  onChange={(e) => setForm({ ...form, email: e.target.value })}
+                />
+              </div>
+              <div className="space-y-2">
+                <Label htmlFor="edit-phone">Phone</Label>
+                <Input
+                  id="edit-phone"
+                  value={form.phone}
+                  onChange={(e) => setForm({ ...form, phone: e.target.value })}
+                />
+              </div>
+            </div>
+            <div className="space-y-2">
+              <Label>Grade</Label>
+              <Select value={form.gradeId || undefined} onValueChange={(v) => setForm({ ...form, gradeId: v })}>
+                <SelectTrigger>
+                  <SelectValue placeholder="Select grade" />
+                </SelectTrigger>
+                <SelectContent>
+                  {activeGrades.map((g) => (
+                    <SelectItem key={g.id} value={g.id}>
+                      {g.label}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+            <div className="space-y-2">
+              <Label htmlFor="edit-status">Status</Label>
+              <select
+                id="edit-status"
+                className="flex h-10 w-full rounded-lg border border-input bg-card px-3 text-sm"
+                value={form.isActive ? 'active' : 'inactive'}
+                onChange={(e) => setForm({ ...form, isActive: e.target.value === 'active' })}
+              >
+                <option value="active">Active</option>
+                <option value="inactive">Inactive</option>
+              </select>
+            </div>
+            <div className="flex justify-end gap-2 pt-2">
+              <Button type="button" variant="outline" onClick={() => setEditTarget(null)}>
+                Cancel
+              </Button>
+              <Button type="submit" disabled={editMut.isPending || !form.gradeId}>
+                {editMut.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Pencil className="h-4 w-4" />}
+                Save changes
+              </Button>
+            </div>
+          </form>
+        </DialogContent>
+      </Dialog>
+
+      <Sheet
+        open={createOpen}
+        onOpenChange={(open) => {
+          if (!open) closeCreate();
+          else setCreateOpen(true);
         }}
       >
         <SheetContent>
           <SheetHeader>
-            <SheetTitle>{editing ? 'Edit student' : 'Add student'}</SheetTitle>
-            <SheetDescription>
-              {editing
-                ? 'Update registration details. Registration ID is used for student sign-in.'
-                : 'Create a student record. They sign in with their Registration ID.'}
-            </SheetDescription>
+            <SheetTitle>Add student</SheetTitle>
+            <SheetDescription>Create a student record. They sign in with their Registration ID.</SheetDescription>
           </SheetHeader>
-          <form className="flex min-h-0 flex-1 flex-col" onSubmit={onSave}>
+          <form className="flex min-h-0 flex-1 flex-col" onSubmit={onCreate}>
             <SheetBody className="flex flex-col gap-4">
-              {editing ? (
-                <div className="flex items-center gap-3 rounded-lg border border-border bg-muted/30 px-3 py-2.5">
-                  <Avatar name={form.name || editing.name} />
-                  <div className="min-w-0">
-                    <p className="truncate text-sm font-medium">{form.name || '—'}</p>
-                    <p className="truncate font-mono text-xs text-muted-foreground">
-                      {form.registrationId || '—'}
-                    </p>
-                  </div>
-                </div>
-              ) : null}
-
               <div className="flex flex-col gap-2">
                 <Label htmlFor="student-reg">Registration ID</Label>
                 <Input
                   id="student-reg"
                   required
+                  maxLength={REG_ID_MAX}
+                  pattern="[A-Za-z0-9_-]{1,25}"
+                  title={REG_ID_HINT}
                   value={form.registrationId}
                   onChange={(e) => setForm({ ...form, registrationId: e.target.value })}
                   placeholder="e.g. REG5001"
                   autoComplete="off"
                 />
+                <p className="text-xs text-muted-foreground">{REG_ID_HINT}</p>
               </div>
 
               <div className="flex flex-col gap-2">
@@ -530,18 +668,12 @@ export function StudentsPage() {
               </div>
             </SheetBody>
             <SheetFooter>
-              <Button type="button" variant="outline" onClick={closeSheet}>
+              <Button type="button" variant="outline" onClick={closeCreate}>
                 Cancel
               </Button>
-              <Button type="submit" disabled={saveMut.isPending || !form.gradeId}>
-                {saveMut.isPending ? (
-                  <Loader2 className="h-4 w-4 animate-spin" />
-                ) : editing ? (
-                  <Pencil className="h-4 w-4" />
-                ) : (
-                  <Plus className="h-4 w-4" />
-                )}
-                {editing ? 'Save changes' : 'Create'}
+              <Button type="submit" disabled={createMut.isPending || !form.gradeId}>
+                {createMut.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Plus className="h-4 w-4" />}
+                Create
               </Button>
             </SheetFooter>
           </form>

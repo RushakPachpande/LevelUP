@@ -10,13 +10,26 @@ import { validateBody } from '../../middleware/validate.js';
 import { AuthedRequest, requireAuth, requireAdmin } from '../../middleware/auth.js';
 
 import { UPLOAD_LIMITS } from '../../lib/upload-limits.js';
+import {
+  REG_ID_HINT,
+  REG_ID_PATTERN,
+  isValidRegistrationId,
+  normalizeRegistrationId,
+} from '../../lib/registration-id.js';
 
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: UPLOAD_LIMITS.importBytes } });
 
 export const studentsRouter = Router();
 
+const registrationIdSchema = z
+  .string()
+  .trim()
+  .min(1, 'Registration ID is required')
+  .max(25, 'Registration ID must be at most 25 characters')
+  .regex(REG_ID_PATTERN, REG_ID_HINT);
+
 const studentSchema = z.object({
-  registrationId: z.string().min(1),
+  registrationId: registrationIdSchema,
   name: z.string().min(1),
   email: z.string().email().optional().nullable(),
   phone: z.string().optional().nullable(),
@@ -104,7 +117,7 @@ studentsRouter.post('/', validateBody(studentSchema), async (req: AuthedRequest,
     const student = await prisma.student.create({
       data: {
         schoolId,
-        registrationId: data.registrationId.trim(),
+        registrationId: normalizeRegistrationId(data.registrationId),
         name: data.name.trim(),
         email: data.email ?? null,
         phone: data.phone ?? null,
@@ -124,12 +137,18 @@ studentsRouter.patch('/:id', validateBody(studentSchema.partial()), async (req: 
     const schoolId = req.auth!.schoolId!;
     const existing = await prisma.student.findFirst({ where: { id: req.params.id, schoolId } });
     if (!existing) throw new AppError(404, 'Student not found');
+    const body = req.body as Partial<z.infer<typeof studentSchema>>;
     const student = await prisma.student.update({
       where: { id: existing.id },
       data: {
-        ...req.body,
-        registrationId: req.body.registrationId?.trim(),
-        name: req.body.name?.trim(),
+        ...(body.registrationId !== undefined
+          ? { registrationId: normalizeRegistrationId(body.registrationId) }
+          : {}),
+        ...(body.name !== undefined ? { name: body.name.trim() } : {}),
+        ...(body.email !== undefined ? { email: body.email } : {}),
+        ...(body.phone !== undefined ? { phone: body.phone } : {}),
+        ...(body.gradeId !== undefined ? { gradeId: body.gradeId } : {}),
+        ...(body.isActive !== undefined ? { isActive: body.isActive } : {}),
       },
       include: { grade: true },
     });
@@ -205,10 +224,12 @@ studentsRouter.post('/import', upload.single('file'), async (req: AuthedRequest,
 
     for (const [i, row] of rows.entries()) {
       try {
+        const registrationId = normalizeRegistrationId(row.registrationId ?? '');
+        if (!isValidRegistrationId(registrationId)) throw new Error(REG_ID_HINT);
         const gradeId = gradeByLevel.get(row.gradeLevel);
         if (!gradeId) throw new Error(`Unknown gradeLevel ${row.gradeLevel}`);
         const existing = await prisma.student.findFirst({
-          where: { schoolId, registrationId: row.registrationId.trim() },
+          where: { schoolId, registrationId },
         });
         if (existing) {
           await prisma.student.update({
@@ -225,7 +246,7 @@ studentsRouter.post('/import', upload.single('file'), async (req: AuthedRequest,
           await prisma.student.create({
             data: {
               schoolId,
-              registrationId: row.registrationId.trim(),
+              registrationId,
               name: row.name,
               email: row.email ?? null,
               phone: row.phone ?? null,

@@ -12,8 +12,8 @@ import { ThemeToggle } from '@/components/theme-toggle';
 export function AdminLoginPage() {
   const { user, loginAdmin } = useAuth();
   const nav = useNavigate();
-  const [email, setEmail] = useState('admin@levelup.local');
-  const [password, setPassword] = useState('Admin@123');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
   const [totpCode, setTotpCode] = useState('');
   const [needTotp, setNeedTotp] = useState(false);
   const [pendingForce, setPendingForce] = useState(false);
