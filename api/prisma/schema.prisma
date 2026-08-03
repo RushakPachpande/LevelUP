@@ -1,0 +1,329 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum Role {
+  platform_admin
+  school_admin
+}
+
+enum QuestionType {
+  single_mcq
+  multiple_mcq
+  true_false
+  numerical
+  short_text
+  long_text
+  image_mcq
+  image_selection
+}
+
+enum Difficulty {
+  easy
+  medium
+  hard
+}
+
+enum QuestionStatus {
+  active
+  inactive
+}
+
+enum AssessmentStatus {
+  draft
+  published
+  closed
+}
+
+enum AttemptStatus {
+  not_started
+  in_progress
+  submitted
+  auto_submitted
+}
+
+enum StudentAssessmentStatus {
+  not_started
+  in_progress
+  completed
+}
+
+enum NotificationTargetType {
+  user
+  student
+}
+
+model School {
+  id        String   @id @default(uuid())
+  name      String
+  code      String   @unique
+  isActive  Boolean  @default(true) @map("is_active")
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  users         User[]
+  students      Student[]
+  questions     Question[]
+  assessments   Assessment[]
+  grades        Grade[]
+  subjects      Subject[]
+  auditLogs     AuditLog[]
+  notifications Notification[]
+
+  @@map("schools")
+}
+
+model Grade {
+  id         String   @id @default(uuid())
+  schoolId   String   @map("school_id")
+  label      String
+  level      Int
+  sortOrder  Int      @map("sort_order")
+  isActive   Boolean  @default(true) @map("is_active")
+  createdAt  DateTime @default(now()) @map("created_at")
+  updatedAt  DateTime @updatedAt @map("updated_at")
+
+  school      School       @relation(fields: [schoolId], references: [id])
+  students    Student[]
+  questions   Question[]
+  assessments Assessment[]
+
+  @@unique([schoolId, level])
+  @@index([schoolId, sortOrder])
+  @@map("grades")
+}
+
+model Subject {
+  id        String   @id @default(uuid())
+  schoolId  String   @map("school_id")
+  code      String
+  name      String
+  sortOrder Int      @map("sort_order")
+  isActive  Boolean  @default(true) @map("is_active")
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  school             School              @relation(fields: [schoolId], references: [id])
+  questions          Question[]
+  assessmentSubjects AssessmentSubject[]
+  attempts           SubjectAttempt[]
+
+  @@unique([schoolId, code])
+  @@index([schoolId, sortOrder])
+  @@map("subjects")
+}
+
+model User {
+  id             String   @id @default(uuid())
+  email          String   @unique
+  passwordHash   String   @map("password_hash")
+  name           String
+  role           Role
+  schoolId       String?  @map("school_id")
+  isActive       Boolean  @default(true) @map("is_active")
+  sessionVersion Int      @default(0) @map("session_version")
+  totpSecret     String?  @map("totp_secret")
+  totpEnabled    Boolean  @default(false) @map("totp_enabled")
+  createdAt      DateTime @default(now()) @map("created_at")
+  updatedAt      DateTime @updatedAt @map("updated_at")
+
+  school    School?    @relation(fields: [schoolId], references: [id])
+  auditLogs AuditLog[]
+
+  @@index([schoolId])
+  @@map("users")
+}
+
+model Student {
+  id             String                  @id @default(uuid())
+  schoolId       String                  @map("school_id")
+  registrationId String                  @map("registration_id")
+  name           String
+  email          String?
+  phone          String?
+  gradeId        String                  @map("grade_id")
+  isActive       Boolean                 @default(true) @map("is_active")
+  status         StudentAssessmentStatus @default(not_started)
+  sessionVersion Int                     @default(0) @map("session_version")
+  lastLoginAt    DateTime?               @map("last_login_at")
+  lastActivityAt DateTime?               @map("last_activity_at")
+  createdAt      DateTime                @default(now()) @map("created_at")
+  updatedAt      DateTime                @updatedAt @map("updated_at")
+
+  school   School           @relation(fields: [schoolId], references: [id])
+  grade    Grade            @relation(fields: [gradeId], references: [id])
+  attempts SubjectAttempt[]
+
+  @@unique([schoolId, registrationId])
+  @@index([schoolId, gradeId])
+  @@index([schoolId, name])
+  @@map("students")
+}
+
+model Question {
+  id            String         @id @default(uuid())
+  schoolId      String         @map("school_id")
+  gradeId       String         @map("grade_id")
+  subjectId     String         @map("subject_id")
+  type          QuestionType
+  difficulty    Difficulty     @default(medium)
+  content       Json
+  correctAnswer Json?          @map("correct_answer")
+  explanation   String?
+  tags          String[]       @default([])
+  status        QuestionStatus @default(active)
+  createdById   String?        @map("created_by_id")
+  createdAt     DateTime       @default(now()) @map("created_at")
+  updatedAt     DateTime       @updatedAt @map("updated_at")
+
+  school    School            @relation(fields: [schoolId], references: [id])
+  grade     Grade             @relation(fields: [gradeId], references: [id])
+  subject   Subject           @relation(fields: [subjectId], references: [id])
+  responses AttemptResponse[]
+
+  @@index([schoolId, gradeId, subjectId, status])
+  @@map("questions")
+}
+
+model Assessment {
+  id                   String           @id @default(uuid())
+  schoolId             String           @map("school_id")
+  name                 String
+  gradeId              String           @map("grade_id")
+  questionsPerSubject  Int              @default(10) @map("questions_per_subject")
+  timerMinutes         Int              @default(60) @map("timer_minutes")
+  warningMinutes       Int              @default(5) @map("warning_minutes")
+  shuffleQuestions     Boolean          @default(true) @map("shuffle_questions")
+  shuffleOptions       Boolean          @default(true) @map("shuffle_options")
+  passingScore         Float            @default(40) @map("passing_score")
+  showScoresToStudent  Boolean          @default(false) @map("show_scores_to_student")
+  instructions         String?
+  status               AssessmentStatus @default(draft)
+  startsAt             DateTime?        @map("starts_at")
+  endsAt               DateTime?        @map("ends_at")
+  createdAt            DateTime         @default(now()) @map("created_at")
+  updatedAt            DateTime         @updatedAt @map("updated_at")
+
+  school   School              @relation(fields: [schoolId], references: [id])
+  grade    Grade               @relation(fields: [gradeId], references: [id])
+  subjects AssessmentSubject[]
+  attempts SubjectAttempt[]
+
+  @@index([schoolId, gradeId, status])
+  @@map("assessments")
+}
+
+model AssessmentSubject {
+  id           String   @id @default(uuid())
+  assessmentId String   @map("assessment_id")
+  subjectId    String   @map("subject_id")
+  sortOrder    Int      @map("sort_order")
+  timerMinutes Int?     @map("timer_minutes")
+  createdAt    DateTime @default(now()) @map("created_at")
+
+  assessment Assessment @relation(fields: [assessmentId], references: [id], onDelete: Cascade)
+  subject    Subject    @relation(fields: [subjectId], references: [id])
+
+  @@unique([assessmentId, subjectId])
+  @@map("assessment_subjects")
+}
+
+model SubjectAttempt {
+  id              String        @id @default(uuid())
+  schoolId        String        @map("school_id")
+  assessmentId    String        @map("assessment_id")
+  studentId       String        @map("student_id")
+  subjectId       String        @map("subject_id")
+  status          AttemptStatus @default(in_progress)
+  questionOrder   String[]      @map("question_order")
+  optionOrders    Json?         @map("option_orders")
+  currentIndex    Int           @default(0) @map("current_index")
+  startedAt       DateTime      @default(now()) @map("started_at")
+  deadlineAt      DateTime      @map("deadline_at")
+  submittedAt     DateTime?     @map("submitted_at")
+  score           Float?
+  maxScore        Float?
+  autoSubmitted   Boolean       @default(false) @map("auto_submitted")
+  unansweredCount Int           @default(0) @map("unanswered_count")
+  createdAt       DateTime      @default(now()) @map("created_at")
+  updatedAt       DateTime      @updatedAt @map("updated_at")
+
+  assessment Assessment        @relation(fields: [assessmentId], references: [id])
+  student    Student           @relation(fields: [studentId], references: [id])
+  subject    Subject           @relation(fields: [subjectId], references: [id])
+  responses  AttemptResponse[]
+
+  @@unique([studentId, assessmentId, subjectId])
+  @@index([schoolId, status])
+  @@index([assessmentId, subjectId])
+  @@map("subject_attempts")
+}
+
+model AttemptResponse {
+  id           String   @id @default(uuid())
+  attemptId    String   @map("attempt_id")
+  questionId   String   @map("question_id")
+  answer       Json?
+  isCorrect    Boolean? @map("is_correct")
+  needsReview  Boolean  @default(false) @map("needs_review")
+  aiScore      Float?   @map("ai_score")
+  aiFeedback   String?  @map("ai_feedback")
+  manualScore  Float?   @map("manual_score")
+  scoredById   String?  @map("scored_by_id")
+  timeSpentMs  Int      @default(0) @map("time_spent_ms")
+  answeredAt   DateTime @default(now()) @map("answered_at")
+  browser      String?
+  device       String?
+  networkState String?  @map("network_state")
+  ipAddress    String?  @map("ip_address")
+  createdAt    DateTime @default(now()) @map("created_at")
+
+  attempt  SubjectAttempt @relation(fields: [attemptId], references: [id], onDelete: Cascade)
+  question Question       @relation(fields: [questionId], references: [id])
+
+  @@unique([attemptId, questionId])
+  @@index([questionId])
+  @@map("attempt_responses")
+}
+
+model Notification {
+  id         String                 @id @default(uuid())
+  schoolId   String                 @map("school_id")
+  targetType NotificationTargetType @map("target_type")
+  targetId   String                 @map("target_id")
+  type       String
+  title      String
+  body       String?
+  payload    Json?
+  readAt     DateTime?              @map("read_at")
+  createdAt  DateTime               @default(now()) @map("created_at")
+
+  school School @relation(fields: [schoolId], references: [id])
+
+  @@index([targetType, targetId, readAt])
+  @@index([schoolId, createdAt])
+  @@map("notifications")
+}
+
+model AuditLog {
+  id         String   @id @default(uuid())
+  schoolId   String?  @map("school_id")
+  userId     String?  @map("user_id")
+  action     String
+  entityType String?  @map("entity_type")
+  entityId   String?  @map("entity_id")
+  meta       Json?
+  ipAddress  String?  @map("ip_address")
+  createdAt  DateTime @default(now()) @map("created_at")
+
+  school School? @relation(fields: [schoolId], references: [id])
+  user   User?   @relation(fields: [userId], references: [id])
+
+  @@index([schoolId, createdAt])
+  @@map("audit_logs")
+}

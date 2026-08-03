@@ -2,18 +2,14 @@
 logs
 *.log
 npm-debug.log*
-yarn-debug.log*
-yarn-error.log*
-pnpm-debug.log*
-lerna-debug.log*
 
-# Build artifacts
+# Build / deps
 node_modules
 dist
 dist-ssr
 build
 
-# Editor directories and files
+# Editor
 .idea
 .DS_Store
 *.suo
@@ -22,14 +18,15 @@ build
 *.sln
 *.sw?
 
-# Environment variables
+# Environment
 .env
 .env.*
 !.env.example
 
 # Uploads
+api/uploads/*
+!api/uploads/.gitkeep
 uploads
-apps/api/uploads
 
-# Prisma
-apps/api/prisma/*.db
+# Misc
+docker-api-build.log

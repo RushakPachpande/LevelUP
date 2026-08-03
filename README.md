@@ -1,73 +1,17 @@
-# LevelUp – Intelligent Assessment Platform
+# LevelUp
 
-Multi-tenant online assessment SaaS with a React client and NestJS API over PostgreSQL.
+Intelligent assessment platform for school students (Grades configurable; seeded 5–8).
 
-## Stack
+## Apps
 
-- **Web:** React, Vite, TypeScript, Tailwind CSS
-- **API:** NestJS, Prisma, PostgreSQL, JWT
-- **Deploy:** Docker Compose (Hostinger VPS ready)
+- [`api/`](api/) — Express + Prisma + PostgreSQL (standalone)
+- [`web/`](web/) — Vite + React SPA (student + admin)
 
-## Quick start (local)
+See [HOW-TO-RUN.md](HOW-TO-RUN.md) for local setup.
 
-### 1. Start Postgres
+## Docs
 
-```bash
-docker compose up -d db
-```
+- [docs/PRD.md](docs/PRD.md)
+- [docs/BRD (RAW IDEA).md](docs/BRD%20(RAW%20IDEA).md)
 
-Or use any PostgreSQL 16 instance and set `DATABASE_URL` in `apps/api/.env`.
-
-### 2. Install & migrate
-
-```bash
-npm install
-npm run build -w @levelup/shared
-npm run db:generate
-cd apps/api && npx prisma migrate dev --name init && npm run prisma:seed
-```
-
-### 3. Run apps
-
-```bash
-# terminal 1
-npm run dev:api
-
-# terminal 2
-npm run dev:web
-```
-
-- Student UI: http://localhost:5173/login  
-- Admin UI: http://localhost:5173/admin/login  
-- API: http://localhost:3000/health  
-
-### Seed credentials
-
-| Role | Credentials |
-|------|-------------|
-| Platform admin | `admin@levelup.local` / `admin123` |
-| School admin | `school@demo.local` / `admin123` |
-| Student | school code `demo`, registration ID `STU5001` |
-
-## Docker (full stack)
-
-```bash
-docker compose up --build
-```
-
-Web on `:8080`, API on `:3000`, Postgres on `:5432`.
-
-## Architecture
-
-- Frontend talks **only** to the NestJS API (no direct DB access).
-- Tenancy via `school_id` on all business tables + JWT claims + `TenantGuard`.
-- Assessment engine is server-authoritative (timer deadline, shuffle seed, autosave, no back/skip).
-
-## Scripts
-
-| Command | Description |
-|---------|-------------|
-| `npm run dev:api` | NestJS watch mode |
-| `npm run dev:web` | Vite dev server |
-| `npm run build` | Build shared + api + web |
-| `npm run db:seed` | Seed demo school/data |
+`reference-apps/` is legacy reference only and is not part of the runtime.

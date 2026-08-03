@@ -1,0 +1,494 @@
+import { Router } from 'express';
+import { z } from 'zod';
+import { prisma } from '../../lib/prisma.js';
+import { AppError } from '../../lib/errors.js';
+import { validateBody } from '../../middleware/validate.js';
+import { AuthedRequest, requireAuth, requireStudent } from '../../middleware/auth.js';
+import { scoreObjective, scoreWithOpenRouter } from '../../lib/scoring.js';
+import { env } from '../../config/env.js';
+import { createNotification } from '../../lib/notifications.js';
+
+export const attemptsRouter = Router();
+
+function shuffle<T>(arr: T[]): T[] {
+  const a = [...arr];
+  for (let i = a.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [a[i], a[j]] = [a[j], a[i]];
+  }
+  return a;
+}
+
+async function getPublishedAssessmentForStudent(studentId: string) {
+  const student = await prisma.student.findUnique({ where: { id: studentId } });
+  if (!student) throw new AppError(401, 'Unauthorized');
+  const assessment = await prisma.assessment.findFirst({
+    where: {
+      schoolId: student.schoolId,
+      gradeId: student.gradeId,
+      status: 'published',
+    },
+    include: {
+      subjects: { include: { subject: true }, orderBy: { sortOrder: 'asc' } },
+      grade: true,
+    },
+    orderBy: { createdAt: 'desc' },
+  });
+  if (!assessment) throw new AppError(404, 'No assessment available');
+  return { student, assessment };
+}
+
+function stripCorrect(content: unknown, optionOrder?: string[]) {
+  const c = (content ?? {}) as Record<string, unknown>;
+  let options = (c.options as string[] | undefined) ?? undefined;
+  if (options && optionOrder?.length) {
+    options = optionOrder;
+  }
+  return {
+    text: c.text,
+    imageUrl: c.imageUrl,
+    options,
+    images: c.images,
+  };
+}
+
+attemptsRouter.get('/dashboard', requireAuth, requireStudent, async (req: AuthedRequest, res, next) => {
+  try {
+    const { student, assessment } = await getPublishedAssessmentForStudent(req.auth!.sub);
+    const attempts = await prisma.subjectAttempt.findMany({
+      where: { studentId: student.id, assessmentId: assessment.id },
+      include: { subject: true },
+    });
+    const attemptBySubject = new Map(attempts.map((a) => [a.subjectId, a]));
+    const subjects = assessment.subjects.map((as) => {
+      const attempt = attemptBySubject.get(as.subjectId);
+      let state: 'locked' | 'available' | 'in_progress' | 'completed' = 'locked';
+      if (attempt && (attempt.status === 'submitted' || attempt.status === 'auto_submitted')) {
+        state = 'completed';
+      } else if (attempt && attempt.status === 'in_progress') {
+        state = 'in_progress';
+      } else {
+        const idx = assessment.subjects.findIndex((s) => s.subjectId === as.subjectId);
+        const prev = idx > 0 ? assessment.subjects[idx - 1] : null;
+        if (!prev) state = 'available';
+        else {
+          const prevAttempt = attemptBySubject.get(prev.subjectId);
+          if (prevAttempt && (prevAttempt.status === 'submitted' || prevAttempt.status === 'auto_submitted')) {
+            state = 'available';
+          }
+        }
+      }
+      return {
+        subject: as.subject,
+        sortOrder: as.sortOrder,
+        state,
+        attempt: attempt
+          ? {
+              id: attempt.id,
+              status: attempt.status,
+              score: assessment.showScoresToStudent ? attempt.score : undefined,
+              maxScore: assessment.showScoresToStudent ? attempt.maxScore : undefined,
+              currentIndex: attempt.currentIndex,
+              deadlineAt: attempt.deadlineAt,
+            }
+          : null,
+      };
+    });
+
+    const allDone = subjects.every((s) => s.state === 'completed');
+    res.json({
+      student: {
+        id: student.id,
+        name: student.name,
+        registrationId: student.registrationId,
+        status: student.status,
+      },
+      assessment: {
+        id: assessment.id,
+        name: assessment.name,
+        grade: assessment.grade,
+        instructions: assessment.instructions,
+        timerMinutes: assessment.timerMinutes,
+        warningMinutes: assessment.warningMinutes,
+        showScoresToStudent: assessment.showScoresToStudent,
+        questionsPerSubject: assessment.questionsPerSubject,
+      },
+      subjects,
+      completed: allDone,
+      serverNow: new Date().toISOString(),
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+attemptsRouter.post(
+  '/start',
+  requireAuth,
+  requireStudent,
+  validateBody(z.object({ subjectId: z.string().uuid() })),
+  async (req: AuthedRequest, res, next) => {
+    try {
+      const { student, assessment } = await getPublishedAssessmentForStudent(req.auth!.sub);
+      const subjectLink = assessment.subjects.find((s) => s.subjectId === req.body.subjectId);
+      if (!subjectLink) throw new AppError(400, 'Invalid subject');
+
+      const existing = await prisma.subjectAttempt.findUnique({
+        where: {
+          studentId_assessmentId_subjectId: {
+            studentId: student.id,
+            assessmentId: assessment.id,
+            subjectId: req.body.subjectId,
+          },
+        },
+      });
+      if (existing && (existing.status === 'submitted' || existing.status === 'auto_submitted')) {
+        throw new AppError(400, 'Subject already completed');
+      }
+      if (existing && existing.status === 'in_progress') {
+        return res.json({ attemptId: existing.id, resumed: true });
+      }
+
+      const idx = assessment.subjects.findIndex((s) => s.subjectId === req.body.subjectId);
+      if (idx > 0) {
+        const prev = assessment.subjects[idx - 1];
+        const prevAttempt = await prisma.subjectAttempt.findUnique({
+          where: {
+            studentId_assessmentId_subjectId: {
+              studentId: student.id,
+              assessmentId: assessment.id,
+              subjectId: prev.subjectId,
+            },
+          },
+        });
+        if (!prevAttempt || (prevAttempt.status !== 'submitted' && prevAttempt.status !== 'auto_submitted')) {
+          throw new AppError(400, 'Previous subject not completed');
+        }
+      }
+
+      let questions = await prisma.question.findMany({
+        where: {
+          schoolId: student.schoolId,
+          gradeId: student.gradeId,
+          subjectId: req.body.subjectId,
+          status: 'active',
+        },
+      });
+      if (questions.length === 0) throw new AppError(400, 'No questions available');
+      if (assessment.shuffleQuestions) questions = shuffle(questions);
+      questions = questions.slice(0, assessment.questionsPerSubject);
+      const questionOrder = questions.map((q) => q.id);
+
+      const optionOrders: Record<string, string[]> = {};
+      for (const q of questions) {
+        const content = q.content as { options?: string[] };
+        if (content.options?.length && assessment.shuffleOptions) {
+          optionOrders[q.id] = shuffle(content.options);
+        } else if (content.options?.length) {
+          optionOrders[q.id] = content.options;
+        }
+      }
+
+      const timerMinutes = subjectLink.timerMinutes ?? assessment.timerMinutes;
+      const startedAt = new Date();
+      const deadlineAt = new Date(startedAt.getTime() + timerMinutes * 60 * 1000);
+
+      const attempt = await prisma.subjectAttempt.create({
+        data: {
+          schoolId: student.schoolId,
+          assessmentId: assessment.id,
+          studentId: student.id,
+          subjectId: req.body.subjectId,
+          status: 'in_progress',
+          questionOrder,
+          optionOrders,
+          currentIndex: 0,
+          startedAt,
+          deadlineAt,
+          maxScore: questionOrder.length,
+        },
+      });
+
+      await prisma.student.update({
+        where: { id: student.id },
+        data: { status: 'in_progress', lastActivityAt: new Date() },
+      });
+
+      await createNotification({
+        schoolId: student.schoolId,
+        targetType: 'student',
+        targetId: student.id,
+        type: 'assessment_started',
+        title: 'Subject started',
+        body: `You started ${subjectLink.subject.name}.`,
+      });
+
+      res.status(201).json({ attemptId: attempt.id, resumed: false });
+    } catch (err) {
+      next(err);
+    }
+  },
+);
+
+attemptsRouter.get('/:attemptId/current', requireAuth, requireStudent, async (req: AuthedRequest, res, next) => {
+  try {
+    const attempt = await prisma.subjectAttempt.findFirst({
+      where: { id: req.params.attemptId, studentId: req.auth!.sub },
+      include: { assessment: true, subject: true },
+    });
+    if (!attempt) throw new AppError(404, 'Attempt not found');
+
+    if (attempt.status === 'in_progress' && attempt.deadlineAt <= new Date()) {
+      await autoSubmitAttempt(attempt.id, true);
+      return res.json({ expired: true, submitted: true });
+    }
+
+    if (attempt.status !== 'in_progress') {
+      return res.json({
+        completed: true,
+        score: attempt.assessment.showScoresToStudent ? attempt.score : undefined,
+        maxScore: attempt.assessment.showScoresToStudent ? attempt.maxScore : undefined,
+      });
+    }
+
+    const questionId = attempt.questionOrder[attempt.currentIndex];
+    if (!questionId) {
+      return res.json({ completed: true });
+    }
+    const question = await prisma.question.findUnique({ where: { id: questionId } });
+    if (!question) throw new AppError(500, 'Question missing');
+
+    const optionOrders = (attempt.optionOrders ?? {}) as Record<string, string[]>;
+    res.json({
+      attempt: {
+        id: attempt.id,
+        subject: attempt.subject,
+        currentIndex: attempt.currentIndex,
+        total: attempt.questionOrder.length,
+        deadlineAt: attempt.deadlineAt,
+        warningMinutes: attempt.assessment.warningMinutes,
+        startedAt: attempt.startedAt,
+      },
+      question: {
+        id: question.id,
+        type: question.type,
+        content: stripCorrect(question.content, optionOrders[question.id]),
+      },
+      serverNow: new Date().toISOString(),
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+attemptsRouter.post(
+  '/:attemptId/answer',
+  requireAuth,
+  requireStudent,
+  validateBody(
+    z.object({
+      answer: z.unknown(),
+      timeSpentMs: z.number().int().nonnegative().optional().default(0),
+      browser: z.string().optional(),
+      device: z.string().optional(),
+      networkState: z.string().optional(),
+    }),
+  ),
+  async (req: AuthedRequest, res, next) => {
+    try {
+      const attempt = await prisma.subjectAttempt.findFirst({
+        where: { id: req.params.attemptId, studentId: req.auth!.sub },
+        include: { assessment: true },
+      });
+      if (!attempt || attempt.status !== 'in_progress') throw new AppError(400, 'Attempt not active');
+
+      if (attempt.deadlineAt <= new Date()) {
+        await autoSubmitAttempt(attempt.id, true);
+        return res.json({ expired: true, submitted: true });
+      }
+
+      const questionId = attempt.questionOrder[attempt.currentIndex];
+      if (!questionId) throw new AppError(400, 'No current question');
+      const question = await prisma.question.findUnique({ where: { id: questionId } });
+      if (!question) throw new AppError(500, 'Question missing');
+
+      const existing = await prisma.attemptResponse.findUnique({
+        where: { attemptId_questionId: { attemptId: attempt.id, questionId } },
+      });
+      if (existing) throw new AppError(400, 'Already answered');
+
+      let { isCorrect, needsReview } = scoreObjective(question.type, question.correctAnswer, req.body.answer);
+      let aiScore: number | null = null;
+      let aiFeedback: string | null = null;
+
+      if (needsReview && env.OPENROUTER_API_KEY) {
+        const content = question.content as { text?: string };
+        const ai = await scoreWithOpenRouter({
+          apiKey: env.OPENROUTER_API_KEY,
+          model: env.OPENROUTER_MODEL,
+          questionText: content.text ?? '',
+          correctAnswer: question.correctAnswer,
+          studentAnswer: req.body.answer,
+        });
+        if (ai) {
+          aiScore = ai.score;
+          aiFeedback = ai.feedback;
+          isCorrect = ai.score >= 0.7;
+          needsReview = ai.score < 0.7;
+        }
+      }
+
+      await prisma.attemptResponse.create({
+        data: {
+          attemptId: attempt.id,
+          questionId,
+          answer: req.body.answer as object,
+          isCorrect,
+          needsReview,
+          aiScore,
+          aiFeedback,
+          timeSpentMs: req.body.timeSpentMs,
+          browser: req.body.browser,
+          device: req.body.device,
+          networkState: req.body.networkState,
+          ipAddress: req.ip,
+        },
+      });
+
+      const nextIndex = attempt.currentIndex + 1;
+      const finished = nextIndex >= attempt.questionOrder.length;
+
+      if (finished) {
+        await finalizeAttempt(attempt.id, false);
+        await prisma.student.update({
+          where: { id: req.auth!.sub },
+          data: { lastActivityAt: new Date() },
+        });
+        return res.json({ saved: true, subjectComplete: true });
+      }
+
+      await prisma.subjectAttempt.update({
+        where: { id: attempt.id },
+        data: { currentIndex: nextIndex },
+      });
+      await prisma.student.update({
+        where: { id: req.auth!.sub },
+        data: { lastActivityAt: new Date() },
+      });
+
+      res.json({ saved: true, subjectComplete: false, nextIndex });
+    } catch (err) {
+      next(err);
+    }
+  },
+);
+
+attemptsRouter.post('/:attemptId/submit', requireAuth, requireStudent, async (req: AuthedRequest, res, next) => {
+  try {
+    const attempt = await prisma.subjectAttempt.findFirst({
+      where: { id: req.params.attemptId, studentId: req.auth!.sub },
+    });
+    if (!attempt) throw new AppError(404, 'Attempt not found');
+    if (attempt.status !== 'in_progress') return res.json({ ok: true });
+    await finalizeAttempt(attempt.id, false);
+    res.json({ ok: true });
+  } catch (err) {
+    next(err);
+  }
+});
+
+attemptsRouter.post(
+  '/:attemptId/event',
+  requireAuth,
+  requireStudent,
+  validateBody(z.object({ type: z.string(), meta: z.record(z.unknown()).optional() })),
+  async (req: AuthedRequest, res, next) => {
+    try {
+      // Anti-cheat event sink (tab blur, etc.) — stored lightly as notification payload for MVP
+      const attempt = await prisma.subjectAttempt.findFirst({
+        where: { id: req.params.attemptId, studentId: req.auth!.sub },
+      });
+      if (!attempt) throw new AppError(404, 'Attempt not found');
+      await createNotification({
+        schoolId: attempt.schoolId,
+        targetType: 'user',
+        targetId: (await prisma.user.findFirst({ where: { schoolId: attempt.schoolId } }))?.id ?? req.auth!.sub,
+        type: 'anti_cheat',
+        title: `Student event: ${req.body.type}`,
+        body: `Attempt ${attempt.id}`,
+        payload: { attemptId: attempt.id, studentId: req.auth!.sub, ...req.body.meta },
+      });
+      res.json({ ok: true });
+    } catch (err) {
+      next(err);
+    }
+  },
+);
+
+async function autoSubmitAttempt(attemptId: string, auto: boolean) {
+  return finalizeAttempt(attemptId, auto);
+}
+
+async function finalizeAttempt(attemptId: string, autoSubmitted: boolean) {
+  const attempt = await prisma.subjectAttempt.findUnique({
+    where: { id: attemptId },
+    include: { responses: true, assessment: true, student: true, subject: true },
+  });
+  if (!attempt || attempt.status !== 'in_progress') return;
+
+  const answered = attempt.responses.length;
+  const unanswered = attempt.questionOrder.length - answered;
+  const score = attempt.responses.reduce((sum, r) => {
+    if (r.manualScore != null) return sum + r.manualScore;
+    if (r.aiScore != null) return sum + r.aiScore;
+    if (r.isCorrect) return sum + 1;
+    return sum;
+  }, 0);
+
+  await prisma.subjectAttempt.update({
+    where: { id: attemptId },
+    data: {
+      status: autoSubmitted ? 'auto_submitted' : 'submitted',
+      submittedAt: new Date(),
+      autoSubmitted,
+      unansweredCount: Math.max(0, unanswered),
+      score,
+      maxScore: attempt.questionOrder.length,
+    },
+  });
+
+  await createNotification({
+    schoolId: attempt.schoolId,
+    targetType: 'student',
+    targetId: attempt.studentId,
+    type: 'assessment_submitted',
+    title: autoSubmitted ? 'Subject auto-submitted' : 'Subject submitted',
+    body: `${attempt.subject.name} has been submitted.`,
+  });
+
+  const allSubjects = await prisma.assessmentSubject.findMany({
+    where: { assessmentId: attempt.assessmentId },
+  });
+  const allAttempts = await prisma.subjectAttempt.findMany({
+    where: { studentId: attempt.studentId, assessmentId: attempt.assessmentId },
+  });
+  const done = allSubjects.every((s) =>
+    allAttempts.some(
+      (a) => a.subjectId === s.subjectId && (a.status === 'submitted' || a.status === 'auto_submitted'),
+    ),
+  );
+  if (done) {
+    await prisma.student.update({
+      where: { id: attempt.studentId },
+      data: { status: 'completed', lastActivityAt: new Date() },
+    });
+    await createNotification({
+      schoolId: attempt.schoolId,
+      targetType: 'student',
+      targetId: attempt.studentId,
+      type: 'assessment_completed',
+      title: 'Assessment completed',
+      body: 'You have completed all subjects. Thank you!',
+    });
+  }
+}
