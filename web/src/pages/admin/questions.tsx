@@ -23,6 +23,7 @@ import { resolveMediaUrl } from '@/lib/media';
 import { PageHeader } from '@/components/admin/page-header';
 import { AdminPagination } from '@/components/admin/pagination';
 import { DataTable, RetryBlock, type Column } from '@/components/admin/data-table';
+import { ConfirmDialog } from '@/components/confirm-dialog';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -164,6 +165,7 @@ export function QuestionsPage() {
   const [importing, setImporting] = useState(false);
   const [importResult, setImportResult] = useState<ImportResult | null>(null);
   const [uploading, setUploading] = useState(false);
+  const [sampleConfirmOpen, setSampleConfirmOpen] = useState(false);
 
   const nested = !!assessmentId && !!subjectId;
 
@@ -568,9 +570,6 @@ export function QuestionsPage() {
         }
         actions={
           <>
-            <Button variant="outline" asChild>
-              <a href={`${API_URL}/api/questions/samples/xlsx`}>Sample Excel</a>
-            </Button>
             <label title={`CSV or Excel, max ${formatMb(UPLOAD_LIMITS.importBytes)}`}>
               <Button variant="secondary" asChild>
                 <span>
@@ -594,6 +593,14 @@ export function QuestionsPage() {
             >
               <Plus className="h-4 w-4" />
               Add question
+            </Button>
+            <Button
+              variant="ghost"
+              size="sm"
+              className="text-muted-foreground"
+              onClick={() => setSampleConfirmOpen(true)}
+            >
+              Sample Excel
             </Button>
           </>
         }
@@ -956,6 +963,20 @@ export function QuestionsPage() {
           </form>
         </SheetContent>
       </Sheet>
+
+      <ConfirmDialog
+        open={sampleConfirmOpen}
+        onOpenChange={setSampleConfirmOpen}
+        title="Download sample Excel?"
+        description="Download the questions import template (includes an Instructions sheet)."
+        confirmLabel="Download"
+        onConfirm={() => {
+          const a = document.createElement('a');
+          a.href = `${API_URL}/api/questions/samples/xlsx`;
+          a.click();
+          setSampleConfirmOpen(false);
+        }}
+      />
     </div>
   );
 }

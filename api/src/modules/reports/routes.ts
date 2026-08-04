@@ -1,13 +1,12 @@
 import { Router } from 'express';
 import { z } from 'zod';
-import { stringify } from 'csv-stringify/sync';
 import ExcelJS from 'exceljs';
 import { prisma } from '../../lib/prisma.js';
 import { AppError } from '../../lib/errors.js';
 import { validateBody } from '../../middleware/validate.js';
 import { AuthedRequest, requireAuth, requireAdmin } from '../../middleware/auth.js';
 import {
-  buildExportRows,
+  buildExportWorkbookData,
   getFilters,
   getStudentReport,
   listReports,
@@ -138,30 +137,33 @@ reportsRouter.post(
 reportsRouter.get('/export', async (req: AuthedRequest, res, next) => {
   try {
     const schoolId = req.auth!.schoolId!;
-    const format = String(req.query.format ?? 'csv');
-    const rows = await buildExportRows(schoolId, {
+    if (req.query.format != null && String(req.query.format) !== 'xlsx') {
+      throw new AppError(400, 'Only Excel export is supported');
+    }
+
+    const { fileName, sheets } = await buildExportWorkbookData(schoolId, {
       assessmentId: req.query.assessmentId ? String(req.query.assessmentId) : undefined,
       gradeId: req.query.gradeId ? String(req.query.gradeId) : undefined,
       subjectId: req.query.subjectId ? String(req.query.subjectId) : undefined,
     });
 
-    if (format === 'xlsx') {
-      const wb = new ExcelJS.Workbook();
-      const ws = wb.addWorksheet('Report');
-      if (rows.length) {
-        ws.columns = Object.keys(rows[0]).map((k) => ({ header: k, key: k, width: 18 }));
-        rows.forEach((row) => ws.addRow(row));
-      }
-      res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
-      res.setHeader('Content-Disposition', 'attachment; filename="report.xlsx"');
-      await wb.xlsx.write(res);
-      return res.end();
+    const wb = new ExcelJS.Workbook();
+    for (const sheet of sheets) {
+      const ws = wb.addWorksheet(sheet.name);
+      ws.columns = sheet.columns.map((c) => ({
+        header: c.header,
+        key: c.key,
+        width: c.width,
+      }));
+      sheet.rows.forEach((row) => ws.addRow(row));
+      ws.views = [{ state: 'frozen', ySplit: 1 }];
     }
 
-    const csv = stringify(rows, { header: true });
-    res.setHeader('Content-Type', 'text/csv');
-    res.setHeader('Content-Disposition', 'attachment; filename="report.csv"');
-    res.send(csv);
+    const safeFileName = fileName.replace(/"/g, '');
+    res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+    res.setHeader('Content-Disposition', `attachment; filename="${safeFileName}"`);
+    await wb.xlsx.write(res);
+    return res.end();
   } catch (err) {
     next(err);
   }

@@ -22,6 +22,7 @@ import {
 } from '@/components/ui/select';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
+import { ConfirmDialog } from '@/components/confirm-dialog';
 import { cn } from '@/lib/utils';
 
 type ReportType = 'students' | 'grade' | 'assessment' | 'subject' | 'question';
@@ -138,6 +139,8 @@ export function ReportsPage() {
   const [page, setPage] = useState(1);
   const [limit, setLimit] = useState(20);
   const [selectedStudentId, setSelectedStudentId] = useState<string | null>(null);
+  const [exportConfirmOpen, setExportConfirmOpen] = useState(false);
+  const [exporting, setExporting] = useState(false);
 
   const filters = useQuery({
     queryKey: ['report-filters', assessmentId],
@@ -232,9 +235,10 @@ export function ReportsPage() {
     onError: (e: Error) => toast.error(e.message || 'Reset failed'),
   });
 
-  async function download(format: 'csv' | 'xlsx') {
+  async function downloadExcel() {
+    setExporting(true);
     try {
-      const params = new URLSearchParams({ format });
+      const params = new URLSearchParams({ format: 'xlsx' });
       if (assessmentId) params.set('assessmentId', assessmentId);
       if (gradeId) params.set('gradeId', gradeId);
       if (subjectId) params.set('subjectId', subjectId);
@@ -247,12 +251,17 @@ export function ReportsPage() {
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = `report.${format === 'csv' ? 'csv' : 'xlsx'}`;
+      const disposition = res.headers.get('Content-Disposition') ?? '';
+      const match = /filename="([^"]+)"/i.exec(disposition);
+      a.download = match?.[1] || 'reports.xlsx';
       a.click();
       URL.revokeObjectURL(url);
-      toast.success(`Exported ${format.toUpperCase()}`);
+      toast.success('Exported Excel');
+      setExportConfirmOpen(false);
     } catch {
       toast.error('Export failed');
+    } finally {
+      setExporting(false);
     }
   }
 
@@ -269,17 +278,23 @@ export function ReportsPage() {
         title="Reports"
         description="Browse student, grade, assessment, subject, and question performance."
         actions={
-          <>
-            <Button variant="outline" onClick={() => download('csv')}>
-              <Download className="h-4 w-4" />
-              Export CSV
-            </Button>
-            <Button variant="outline" onClick={() => download('xlsx')}>
-              <Download className="h-4 w-4" />
-              Export Excel
-            </Button>
-          </>
+          <Button variant="outline" onClick={() => setExportConfirmOpen(true)}>
+            <Download className="h-4 w-4" />
+            Export Excel
+          </Button>
         }
+      />
+
+      <ConfirmDialog
+        open={exportConfirmOpen}
+        onOpenChange={(open) => {
+          if (!exporting) setExportConfirmOpen(open);
+        }}
+        title="Export Excel report?"
+        description="Download an Excel file for the current report filters (one sheet per subject)."
+        confirmLabel="Export"
+        loading={exporting}
+        onConfirm={downloadExcel}
       />
 
       <Card>

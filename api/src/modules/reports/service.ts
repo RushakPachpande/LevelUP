@@ -620,10 +620,136 @@ export async function resetStudentSubjectRestarts(
   return { restartCount: 0 };
 }
 
-export async function buildExportRows(
+export function roundScore(n: number | null | undefined): number | null {
+  if (n == null) return null;
+  return Math.round(n);
+}
+
+export function exportScorePct(
+  score: number | null | undefined,
+  maxScore: number | null | undefined,
+): number | null {
+  if (score == null || !maxScore) return null;
+  return Math.round((score / maxScore) * 100);
+}
+
+export type ExportColumn = { header: string; key: string; width: number };
+export type ExportSheet = {
+  name: string;
+  columns: ExportColumn[];
+  rows: Record<string, unknown>[];
+};
+export type ExportWorkbook = {
+  fileName: string;
+  sheets: ExportSheet[];
+};
+
+const FIXED_EXPORT_COLUMNS: ExportColumn[] = [
+  { header: 'Registration ID', key: 'registrationId', width: 16 },
+  { header: 'Student Name', key: 'studentName', width: 20 },
+  { header: 'Email', key: 'email', width: 24 },
+  { header: 'Phone', key: 'phone', width: 14 },
+  { header: 'Grade', key: 'grade', width: 12 },
+  { header: 'Assessment', key: 'assessment', width: 22 },
+  { header: 'Started At', key: 'startedAt', width: 22 },
+  { header: 'Ended At', key: 'endedAt', width: 22 },
+  { header: 'Auto Submitted', key: 'autoSubmitted', width: 14 },
+  { header: 'Score', key: 'score', width: 10 },
+  { header: 'Max Score', key: 'maxScore', width: 12 },
+  { header: 'Score %', key: 'scorePct', width: 10 },
+  { header: 'Result', key: 'result', width: 10 },
+];
+
+const STEM_MAX = 40;
+
+function truncateStem(text: string): string {
+  const t = text.replace(/\s+/g, ' ').trim();
+  if (t.length <= STEM_MAX) return t;
+  return `${t.slice(0, STEM_MAX - 1)}…`;
+}
+
+function correctnessLabel(isCorrect: boolean | null): string {
+  if (isCorrect === true) return 'Correct';
+  if (isCorrect === false) return 'Incorrect';
+  return '';
+}
+
+function resultLabel(result: 'pass' | 'fail' | null): string {
+  if (result === 'pass') return 'Pass';
+  if (result === 'fail') return 'Fail';
+  return '';
+}
+
+/** Excel sheet names: max 31 chars; no \ / * ? : [ ] */
+function sanitizeSheetName(name: string): string {
+  const cleaned = name.replace(/[\\/*?:\[\]]/g, ' ').replace(/\s+/g, ' ').trim() || 'Subject';
+  return cleaned.slice(0, 31);
+}
+
+/** Safe segment for download filenames */
+function sanitizeFilePart(name: string): string {
+  const cleaned = name
+    .replace(/[\\/:*?"<>|]/g, '_')
+    .replace(/\s+/g, '_')
+    .replace(/_+/g, '_')
+    .replace(/^_|_$/g, '')
+    .trim();
+  return (cleaned || 'All').slice(0, 80);
+}
+
+function uniqueSheetNames(rawNames: string[]): string[] {
+  const used = new Map<string, number>();
+  return rawNames.map((raw) => {
+    const base = sanitizeSheetName(raw);
+    const count = (used.get(base) ?? 0) + 1;
+    used.set(base, count);
+    if (count === 1) return base;
+    const suffix = ` (${count})`;
+    return `${base.slice(0, Math.max(1, 31 - suffix.length))}${suffix}`;
+  });
+}
+
+function buildExportFileName(assessmentName: string, gradeLabel: string): string {
+  return `${sanitizeFilePart(assessmentName)}_${sanitizeFilePart(gradeLabel)}_reports.xlsx`;
+}
+
+async function resolveExportNameParts(
+  schoolId: string,
+  filters: { assessmentId?: string; gradeId?: string },
+  attempts: { assessment: { name: string }; student: { grade: { label: string } } }[],
+): Promise<{ assessmentName: string; gradeLabel: string }> {
+  let assessmentName = 'All';
+  let gradeLabel = 'All';
+
+  if (filters.assessmentId) {
+    const assessment = await prisma.assessment.findFirst({
+      where: { id: filters.assessmentId, schoolId },
+      select: { name: true },
+    });
+    if (assessment) assessmentName = assessment.name;
+  } else if (attempts.length) {
+    const names = [...new Set(attempts.map((a) => a.assessment.name))];
+    assessmentName = names.length === 1 ? names[0]! : 'All';
+  }
+
+  if (filters.gradeId) {
+    const grade = await prisma.grade.findFirst({
+      where: { id: filters.gradeId, schoolId },
+      select: { label: true },
+    });
+    if (grade) gradeLabel = grade.label;
+  } else if (attempts.length) {
+    const labels = [...new Set(attempts.map((a) => a.student.grade.label))];
+    gradeLabel = labels.length === 1 ? labels[0]! : 'All';
+  }
+
+  return { assessmentName, gradeLabel };
+}
+
+export async function buildExportWorkbookData(
   schoolId: string,
   filters: { assessmentId?: string; gradeId?: string; subjectId?: string },
-) {
+): Promise<ExportWorkbook> {
   const attempts = await prisma.subjectAttempt.findMany({
     where: {
       schoolId,
@@ -638,38 +764,106 @@ export async function buildExportRows(
       assessment: true,
       responses: { include: { question: true } },
     },
+    orderBy: [{ subject: { name: 'asc' } }, { student: { name: 'asc' } }],
   });
 
-  const rows: Record<string, unknown>[] = [];
+  const { assessmentName, gradeLabel } = await resolveExportNameParts(schoolId, filters, attempts);
+  const fileName = buildExportFileName(assessmentName, gradeLabel);
+  const emptySheetName = sanitizeSheetName(`${assessmentName}_${gradeLabel}_reports`);
+
+  if (!attempts.length) {
+    return {
+      fileName,
+      sheets: [{ name: emptySheetName, columns: FIXED_EXPORT_COLUMNS, rows: [] }],
+    };
+  }
+
+  type AttemptRow = (typeof attempts)[number];
+  const bySubject = new Map<string, { name: string; attempts: AttemptRow[] }>();
   for (const a of attempts) {
-    const pct = scorePct(a.score, a.maxScore);
-    const result = passFail(a.score, a.maxScore, a.assessment.passingScore);
-    for (const r of a.responses) {
-      rows.push({
+    const entry = bySubject.get(a.subjectId);
+    if (entry) entry.attempts.push(a);
+    else bySubject.set(a.subjectId, { name: a.subject.name, attempts: [a] });
+  }
+
+  const subjectEntries = [...bySubject.values()];
+  const sheetNames = uniqueSheetNames(subjectEntries.map((s) => s.name));
+
+  const sheets = subjectEntries.map((subject, idx) => {
+    const questionIds: string[] = [];
+    const stemById = new Map<string, string>();
+    const seen = new Set<string>();
+
+    for (const a of subject.attempts) {
+      const order =
+        a.questionOrder.length > 0
+          ? a.questionOrder
+          : a.responses.map((r) => r.questionId);
+      for (const qid of order) {
+        if (seen.has(qid)) continue;
+        seen.add(qid);
+        questionIds.push(qid);
+      }
+      for (const r of a.responses) {
+        if (!stemById.has(r.questionId)) {
+          const text = (r.question.content as { text?: string })?.text ?? '';
+          stemById.set(r.questionId, text || r.questionId);
+        }
+      }
+    }
+
+    // Include any response questions missing from questionOrder
+    for (const a of subject.attempts) {
+      for (const r of a.responses) {
+        if (seen.has(r.questionId)) continue;
+        seen.add(r.questionId);
+        questionIds.push(r.questionId);
+        if (!stemById.has(r.questionId)) {
+          const text = (r.question.content as { text?: string })?.text ?? '';
+          stemById.set(r.questionId, text || r.questionId);
+        }
+      }
+    }
+
+    const questionColumns: ExportColumn[] = [];
+    questionIds.forEach((qid, i) => {
+      const n = i + 1;
+      const stem = truncateStem(stemById.get(qid) ?? `Question ${n}`);
+      questionColumns.push(
+        { header: `Q${n}: ${stem}`, key: `q_${qid}_result`, width: 24 },
+        { header: `Q${n} Time (s)`, key: `q_${qid}_time`, width: 12 },
+      );
+    });
+
+    const columns = [...FIXED_EXPORT_COLUMNS, ...questionColumns];
+    const rows = subject.attempts.map((a) => {
+      const pf = passFail(a.score, a.maxScore, a.assessment.passingScore);
+      const byQ = new Map(a.responses.map((r) => [r.questionId, r]));
+      const row: Record<string, unknown> = {
         registrationId: a.student.registrationId,
         studentName: a.student.name,
         email: a.student.email,
         phone: a.student.phone,
         grade: a.student.grade.label,
         assessment: a.assessment.name,
-        subject: a.subject.name,
-        questionId: r.questionId,
-        questionType: r.question.type,
-        questionText: (r.question.content as { text?: string })?.text ?? '',
-        selectedAnswer: JSON.stringify(r.answer),
-        correctAnswer: JSON.stringify(r.question.correctAnswer),
-        isCorrect: r.isCorrect,
-        needsReview: r.needsReview,
-        timeSpentMs: r.timeSpentMs,
-        subjectStart: a.startedAt.toISOString(),
-        subjectEnd: a.submittedAt?.toISOString() ?? '',
-        autoSubmitted: a.autoSubmitted,
-        subjectScore: a.score,
-        subjectMaxScore: a.maxScore,
-        subjectPct: pct,
-        subjectResult: result,
-      });
-    }
-  }
-  return rows;
+        startedAt: a.startedAt.toISOString(),
+        endedAt: a.submittedAt?.toISOString() ?? '',
+        autoSubmitted: a.autoSubmitted ? 'Yes' : 'No',
+        score: roundScore(a.score),
+        maxScore: roundScore(a.maxScore),
+        scorePct: exportScorePct(a.score, a.maxScore),
+        result: resultLabel(pf),
+      };
+      for (const qid of questionIds) {
+        const r = byQ.get(qid);
+        row[`q_${qid}_result`] = r ? correctnessLabel(r.isCorrect) : '';
+        row[`q_${qid}_time`] = r ? Math.round(r.timeSpentMs / 1000) : '';
+      }
+      return row;
+    });
+
+    return { name: sheetNames[idx]!, columns, rows };
+  });
+
+  return { fileName, sheets };
 }

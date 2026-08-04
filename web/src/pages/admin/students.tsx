@@ -98,6 +98,7 @@ export function StudentsPage() {
   const [editTarget, setEditTarget] = useState<Student | null>(null);
   const [form, setForm] = useState<StudentForm>(emptyForm);
   const [importing, setImporting] = useState(false);
+  const [sampleDownload, setSampleDownload] = useState<'csv' | 'xlsx' | null>(null);
   const [deactivateTarget, setDeactivateTarget] = useState<Student | null>(null);
 
   const grades = useQuery({
@@ -368,17 +369,17 @@ export function StudentsPage() {
                 </Button>
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end">
-                <DropdownMenuItem asChild>
-                  <a href={`${API_URL}/api/students/samples/csv`}>
-                    <FileText className="mr-2 h-4 w-4" />
-                    Sample CSV
-                  </a>
+                <DropdownMenuItem
+                  onSelect={() => setSampleDownload('csv')}
+                >
+                  <FileText className="mr-2 h-4 w-4" />
+                  Sample CSV
                 </DropdownMenuItem>
-                <DropdownMenuItem asChild>
-                  <a href={`${API_URL}/api/students/samples/xlsx`}>
-                    <FileSpreadsheet className="mr-2 h-4 w-4" />
-                    Sample Excel
-                  </a>
+                <DropdownMenuItem
+                  onSelect={() => setSampleDownload('xlsx')}
+                >
+                  <FileSpreadsheet className="mr-2 h-4 w-4" />
+                  Sample Excel
                 </DropdownMenuItem>
               </DropdownMenuContent>
             </DropdownMenu>
@@ -702,6 +703,25 @@ export function StudentsPage() {
         loading={toggleMut.isPending}
         onConfirm={() => {
           if (deactivateTarget) toggleMut.mutate(deactivateTarget);
+        }}
+      />
+
+      <ConfirmDialog
+        open={sampleDownload != null}
+        onOpenChange={(v) => !v && setSampleDownload(null)}
+        title={sampleDownload === 'csv' ? 'Download sample CSV?' : 'Download sample Excel?'}
+        description={
+          sampleDownload === 'csv'
+            ? 'Download the student import template as a CSV file.'
+            : 'Download the student import template as an Excel file.'
+        }
+        confirmLabel="Download"
+        onConfirm={() => {
+          if (!sampleDownload) return;
+          const a = document.createElement('a');
+          a.href = `${API_URL}/api/students/samples/${sampleDownload}`;
+          a.click();
+          setSampleDownload(null);
         }}
       />
     </div>
