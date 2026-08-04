@@ -1,10 +1,22 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Eye, Loader2, Pencil, Plus, Power, PowerOff, Search } from 'lucide-react';
+import {
+  ChevronDown,
+  ChevronUp,
+  Eye,
+  GripVertical,
+  Loader2,
+  Pencil,
+  Plus,
+  Power,
+  PowerOff,
+  Search,
+} from 'lucide-react';
 import { toast } from 'sonner';
 import { api } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
+import { cn } from '@/lib/utils';
 import { useDebounce } from '@/hooks/use-debounce';
 import { PageHeader } from '@/components/admin/page-header';
 import { AdminPagination } from '@/components/admin/pagination';
@@ -110,6 +122,8 @@ export function AssessmentsPage() {
   const [open, setOpen] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [form, setForm] = useState<FormState>(emptyForm);
+  const [dragSubjectId, setDragSubjectId] = useState<string | null>(null);
+  const [dropTargetId, setDropTargetId] = useState<string | null>(null);
   const [statusConfirm, setStatusConfirm] = useState<{
     id: string;
     action: 'publish' | 'close';
@@ -387,6 +401,47 @@ export function AssessmentsPage() {
     }));
   }
 
+  function moveSubject(id: string, direction: -1 | 1) {
+    setForm((f) => {
+      const idx = f.subjectIds.indexOf(id);
+      if (idx < 0) return f;
+      const next = idx + direction;
+      if (next < 0 || next >= f.subjectIds.length) return f;
+      const subjectIds = [...f.subjectIds];
+      [subjectIds[idx], subjectIds[next]] = [subjectIds[next], subjectIds[idx]];
+      return { ...f, subjectIds };
+    });
+  }
+
+  function reorderSubject(fromId: string, toId: string) {
+    setForm((f) => {
+      const from = f.subjectIds.indexOf(fromId);
+      const to = f.subjectIds.indexOf(toId);
+      if (from < 0 || to < 0 || from === to) return f;
+      const subjectIds = [...f.subjectIds];
+      const [item] = subjectIds.splice(from, 1);
+      subjectIds.splice(to, 0, item);
+      return { ...f, subjectIds };
+    });
+  }
+
+  function clearSubjectDrag() {
+    setDragSubjectId(null);
+    setDropTargetId(null);
+  }
+
+  const subjectsForOrder = useMemo(() => {
+    const byId = new Map(activeSubjects.map((s) => [s.id, s]));
+    const selected = form.subjectIds.map((id) => byId.get(id)).filter(Boolean) as {
+      id: string;
+      name: string;
+      isActive: boolean;
+    }[];
+    const selectedSet = new Set(form.subjectIds);
+    const unselected = activeSubjects.filter((s) => !selectedSet.has(s.id));
+    return [...selected, ...unselected];
+  }, [activeSubjects, form.subjectIds]);
+
   return (
     <div>
       <PageHeader
@@ -482,7 +537,13 @@ export function AssessmentsPage() {
         />
       )}
 
-      <Sheet open={open} onOpenChange={setOpen}>
+      <Sheet
+        open={open}
+        onOpenChange={(v) => {
+          setOpen(v);
+          if (!v) clearSubjectDrag();
+        }}
+      >
         <SheetContent className="max-w-xl">
           <SheetHeader>
             <SheetTitle>{editingId ? 'Edit assessment' : 'Create assessment'}</SheetTitle>
@@ -623,20 +684,114 @@ export function AssessmentsPage() {
               </div>
               <div className="space-y-2">
                 <Label>Subject order</Label>
-                <div className="space-y-2">
-                  {activeSubjects.map((s) => (
-                    <label
-                      key={s.id}
-                      className="flex items-center gap-2 rounded-lg border border-border px-3 py-2 text-sm"
-                    >
-                      <input
-                        type="checkbox"
-                        checked={form.subjectIds.includes(s.id)}
-                        onChange={() => toggleSubject(s.id)}
-                      />
-                      {s.name}
-                    </label>
-                  ))}
+                <p className="text-xs text-muted-foreground">
+                  Check subjects to include, then drag or use the arrows to set the order students take them.
+                </p>
+                <div
+                  className="space-y-2"
+                  onDragLeave={(e) => {
+                    if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+                      setDropTargetId(null);
+                    }
+                  }}
+                  onDrop={(e) => {
+                    e.preventDefault();
+                    clearSubjectDrag();
+                  }}
+                  onDragOver={(e) => {
+                    if (dragSubjectId) e.preventDefault();
+                  }}
+                >
+                  {subjectsForOrder.map((s) => {
+                    const selectedIdx = form.subjectIds.indexOf(s.id);
+                    const selected = selectedIdx >= 0;
+                    const isDragging = dragSubjectId === s.id;
+                    const isDropTarget = selected && dropTargetId === s.id && dragSubjectId !== s.id;
+                    return (
+                      <div
+                        key={s.id}
+                        className={cn(
+                          'flex items-center gap-2 rounded-lg border border-border px-2 py-2 text-sm transition-colors',
+                          isDragging && 'opacity-50',
+                          isDropTarget && 'border-primary bg-accent',
+                        )}
+                        onDragOver={
+                          selected
+                            ? (e) => {
+                                e.preventDefault();
+                                e.stopPropagation();
+                                e.dataTransfer.dropEffect = 'move';
+                                if (dragSubjectId && dragSubjectId !== s.id) setDropTargetId(s.id);
+                              }
+                            : undefined
+                        }
+                        onDrop={
+                          selected
+                            ? (e) => {
+                                e.preventDefault();
+                                e.stopPropagation();
+                                const fromId = e.dataTransfer.getData('text/plain') || dragSubjectId;
+                                if (fromId && fromId !== s.id) reorderSubject(fromId, s.id);
+                                clearSubjectDrag();
+                              }
+                            : undefined
+                        }
+                      >
+                        {selected ? (
+                          <button
+                            type="button"
+                            draggable
+                            aria-label={`Drag to reorder ${s.name}`}
+                            className="inline-flex h-7 w-7 shrink-0 cursor-grab items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground active:cursor-grabbing"
+                            onDragStart={(e) => {
+                              e.dataTransfer.effectAllowed = 'move';
+                              e.dataTransfer.setData('text/plain', s.id);
+                              setDragSubjectId(s.id);
+                            }}
+                            onDragEnd={clearSubjectDrag}
+                          >
+                            <GripVertical className="h-4 w-4" />
+                          </button>
+                        ) : (
+                          <span className="inline-flex h-7 w-7 shrink-0" aria-hidden />
+                        )}
+                        <label className="flex min-w-0 flex-1 items-center gap-2">
+                          <input
+                            type="checkbox"
+                            checked={selected}
+                            onChange={() => toggleSubject(s.id)}
+                          />
+                          <span className="truncate">{s.name}</span>
+                        </label>
+                        {selected ? (
+                          <div className="flex shrink-0 items-center gap-0.5">
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="icon"
+                              className="h-7 w-7"
+                              disabled={selectedIdx === 0}
+                              aria-label={`Move ${s.name} up`}
+                              onClick={() => moveSubject(s.id, -1)}
+                            >
+                              <ChevronUp className="h-4 w-4" />
+                            </Button>
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="icon"
+                              className="h-7 w-7"
+                              disabled={selectedIdx === form.subjectIds.length - 1}
+                              aria-label={`Move ${s.name} down`}
+                              onClick={() => moveSubject(s.id, 1)}
+                            >
+                              <ChevronDown className="h-4 w-4" />
+                            </Button>
+                          </div>
+                        ) : null}
+                      </div>
+                    );
+                  })}
                 </div>
               </div>
             </SheetBody>

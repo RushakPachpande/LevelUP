@@ -18,7 +18,6 @@ import { useAuth } from '@/lib/auth';
 import { Avatar } from '@/components/ui/avatar';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Skeleton } from '@/components/ui/skeleton';
 import { NotificationBell } from '@/components/notification-bell';
 import { ThemeToggle } from '@/components/theme-toggle';
@@ -152,9 +151,10 @@ export function StudentDashboardPage() {
         {isLoading ? (
           <div className="space-y-6">
             <Skeleton className="h-40 w-full rounded-xl" />
-            <div className="grid gap-4 sm:grid-cols-2">
-              <Skeleton className="h-36 rounded-xl" />
-              <Skeleton className="h-36 rounded-xl" />
+            <div className="overflow-hidden rounded-xl border border-border">
+              <Skeleton className="h-14 w-full rounded-none border-b border-border" />
+              <Skeleton className="h-14 w-full rounded-none border-b border-border" />
+              <Skeleton className="h-14 w-full rounded-none" />
             </div>
           </div>
         ) : null}
@@ -218,95 +218,91 @@ export function StudentDashboardPage() {
                 </div>
               </div>
 
-              <div className="grid gap-4 sm:grid-cols-2">
-                {data.subjects.map((s, index) => {
-                  const actionable =
-                    s.state === 'available' || s.state === 'in_progress' || s.state === 'paused';
-                  const busy = startingId === s.subject.id;
-                  return (
-                    <Card
-                      key={s.subject.id}
-                      className={cn(
-                        'flex flex-col transition-shadow',
-                        (s.state === 'locked' || s.state === 'exhausted') && 'opacity-75',
-                        actionable && 'hover:shadow-md',
-                      )}
-                    >
-                      <CardHeader className="flex-row items-start justify-between gap-3 space-y-0 pb-2">
-                        <div className="space-y-1">
-                          <p className="text-xs font-medium text-muted-foreground">Round {index + 1}</p>
-                          <CardTitle className="text-lg">{s.subject.name}</CardTitle>
-                          <CardDescription className="flex items-center gap-1.5">
-                            {s.state === 'locked' ? (
-                              <>
-                                <Lock className="h-3.5 w-3.5" />
-                                Complete the previous subject first
-                              </>
-                            ) : s.state === 'exhausted' ? (
-                              <>
-                                <Lock className="h-3.5 w-3.5" />
-                                No restart attempts remaining
-                              </>
-                            ) : s.state === 'completed' ? (
-                              <>
-                                <CheckCircle2 className="h-3.5 w-3.5" />
-                                Finished
-                              </>
-                            ) : s.state === 'paused' ? (
-                              <>
-                                <BookOpenCheck className="h-3.5 w-3.5" />
-                                Timer paused — resume to continue
-                              </>
-                            ) : s.state === 'in_progress' ? (
-                              <>
-                                <BookOpenCheck className="h-3.5 w-3.5" />
-                                Continue where you left off
-                              </>
-                            ) : (
-                              <>
-                                <Play className="h-3.5 w-3.5" />
-                                Ready to start
-                              </>
-                            )}
-                          </CardDescription>
-                          {typeof s.restartCount === 'number' &&
-                          data.timerFunction === 'start-over' &&
-                          s.restartCount > 0 ? (
-                            <p className="text-xs text-muted-foreground">
-                              Restarts used: {s.restartCount}
-                              {s.maxRestarts == null ? ' (unlimited)' : ` / ${s.maxRestarts}`}
+              <div className="overflow-hidden rounded-xl border border-border bg-card">
+                <ul className="divide-y divide-border">
+                  {data.subjects.map((s, index) => {
+                    const actionable =
+                      s.state === 'available' || s.state === 'in_progress' || s.state === 'paused';
+                    const busy = startingId === s.subject.id;
+                    const statusHint =
+                      s.state === 'locked'
+                        ? 'Complete the previous subject first'
+                        : s.state === 'exhausted'
+                          ? 'No restart attempts remaining'
+                          : s.state === 'completed'
+                            ? 'Finished'
+                            : s.state === 'paused'
+                              ? 'Timer paused — resume to continue'
+                              : s.state === 'in_progress'
+                                ? 'Continue where you left off'
+                                : 'Ready to start';
+                    return (
+                      <li
+                        key={s.subject.id}
+                        className={cn(
+                          'flex flex-col gap-3 px-4 py-3 sm:flex-row sm:items-center sm:gap-4 sm:px-5',
+                          (s.state === 'locked' || s.state === 'exhausted') && 'opacity-75',
+                        )}
+                      >
+                        <div className="flex min-w-0 flex-1 items-start gap-3 sm:items-center">
+                          <span className="mt-0.5 w-16 shrink-0 text-xs font-medium text-muted-foreground sm:mt-0">
+                            Round {index + 1}
+                          </span>
+                          <div className="min-w-0 flex-1 space-y-0.5">
+                            <p className="truncate font-medium text-foreground">{s.subject.name}</p>
+                            <p className="flex items-center gap-1.5 text-sm text-muted-foreground">
+                              {s.state === 'locked' || s.state === 'exhausted' ? (
+                                <Lock className="h-3.5 w-3.5 shrink-0" />
+                              ) : s.state === 'completed' ? (
+                                <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+                              ) : s.state === 'in_progress' || s.state === 'paused' ? (
+                                <BookOpenCheck className="h-3.5 w-3.5 shrink-0" />
+                              ) : (
+                                <Play className="h-3.5 w-3.5 shrink-0" />
+                              )}
+                              <span className="truncate">{statusHint}</span>
+                            </p>
+                            {typeof s.restartCount === 'number' &&
+                            data.timerFunction === 'start-over' &&
+                            s.restartCount > 0 ? (
+                              <p className="text-xs text-muted-foreground">
+                                Restarts used: {s.restartCount}
+                                {s.maxRestarts == null ? ' (unlimited)' : ` / ${s.maxRestarts}`}
+                              </p>
+                            ) : null}
+                          </div>
+                        </div>
+                        <div className="flex shrink-0 flex-wrap items-center gap-3 sm:justify-end">
+                          {data.assessment.showScoresToStudent && s.attempt?.score != null ? (
+                            <p className="text-sm text-muted-foreground">
+                              Score:{' '}
+                              <span className="font-medium text-foreground">
+                                {s.attempt.score}/{s.attempt.maxScore}
+                              </span>
                             </p>
                           ) : null}
+                          <Badge tone={stateTone(s.state)}>{stateLabel(s.state)}</Badge>
+                          {actionable ? (
+                            <Button
+                              size="sm"
+                              disabled={busy}
+                              onClick={() => startOrResume(s.subject.id, s.attempt?.id)}
+                            >
+                              {busy ? (
+                                <Loader2 className="h-4 w-4 animate-spin" />
+                              ) : s.state === 'in_progress' || s.state === 'paused' ? (
+                                <BookOpenCheck className="h-4 w-4" />
+                              ) : (
+                                <Play className="h-4 w-4" />
+                              )}
+                              {s.state === 'in_progress' || s.state === 'paused' ? 'Resume' : 'Start'}
+                            </Button>
+                          ) : null}
                         </div>
-                        <Badge tone={stateTone(s.state)}>{stateLabel(s.state)}</Badge>
-                      </CardHeader>
-                      <CardContent className="mt-auto flex flex-wrap items-center justify-between gap-3 pt-2">
-                        {data.assessment.showScoresToStudent && s.attempt?.score != null ? (
-                          <p className="text-sm text-muted-foreground">
-                            Score:{' '}
-                            <span className="font-medium text-foreground">
-                              {s.attempt.score}/{s.attempt.maxScore}
-                            </span>
-                          </p>
-                        ) : (
-                          <span />
-                        )}
-                        {actionable ? (
-                          <Button disabled={busy} onClick={() => startOrResume(s.subject.id, s.attempt?.id)}>
-                            {busy ? (
-                              <Loader2 className="h-4 w-4 animate-spin" />
-                            ) : s.state === 'in_progress' || s.state === 'paused' ? (
-                              <BookOpenCheck className="h-4 w-4" />
-                            ) : (
-                              <Play className="h-4 w-4" />
-                            )}
-                            {s.state === 'in_progress' || s.state === 'paused' ? 'Resume' : 'Start'}
-                          </Button>
-                        ) : null}
-                      </CardContent>
-                    </Card>
-                  );
-                })}
+                      </li>
+                    );
+                  })}
+                </ul>
               </div>
             </section>
           </div>
