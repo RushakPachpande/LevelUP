@@ -1,3 +1,5 @@
+import { humanizeKey } from '@/lib/labels';
+
 export const QUESTION_TYPES = [
   { value: 'single_mcq', label: 'Single choice' },
   { value: 'multiple_mcq', label: 'Multiple choice' },
@@ -17,5 +19,5 @@ const LABEL_BY_VALUE = Object.fromEntries(QUESTION_TYPES.map((t) => [t.value, t.
 >;
 
 export function questionTypeLabel(type: string): string {
-  return LABEL_BY_VALUE[type] ?? type.replace(/_/g, ' ');
+  return LABEL_BY_VALUE[type] ?? humanizeKey(type);
 }

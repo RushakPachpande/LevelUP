@@ -1,16 +1,24 @@
-import { useMemo, useState, type ReactNode } from 'react';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { CheckCircle2, Download, Loader2, Search, X, XCircle } from 'lucide-react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { CheckCircle2, Download, Loader2, Search, Trash2, X, XCircle } from 'lucide-react';
 import { toast } from 'sonner';
 import { API_URL, api } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import { useDebounce } from '@/hooks/use-debounce';
 import { formatDuration } from '@/lib/format';
+import {
+  progressStatusLabel,
+  progressStatusTone,
+  resultLabel,
+  resultTone,
+  timerFunctionLabel,
+} from '@/lib/labels';
 import { PageHeader } from '@/components/admin/page-header';
 import { AdminPagination } from '@/components/admin/pagination';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
 import { Badge } from '@/components/ui/badge';
 import {
   Select,
@@ -23,6 +31,16 @@ import {
 import { Skeleton } from '@/components/ui/skeleton';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { ConfirmDialog } from '@/components/confirm-dialog';
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from '@/components/ui/alert-dialog';
 import { cn } from '@/lib/utils';
 
 type ReportType = 'students' | 'grade' | 'assessment' | 'subject' | 'question';
@@ -108,12 +126,6 @@ type StudentDetail = {
   }[];
 };
 
-function resultTone(result: string | null | undefined): 'success' | 'danger' | 'default' {
-  if (result === 'pass') return 'success';
-  if (result === 'fail') return 'danger';
-  return 'default';
-}
-
 function formatAnswer(answer: unknown): string {
   if (answer == null || answer === '') return '—';
   if (typeof answer === 'string' || typeof answer === 'number' || typeof answer === 'boolean') {
@@ -136,11 +148,18 @@ export function ReportsPage() {
   const [subjectId, setSubjectId] = useState('');
   const [q, setQ] = useState('');
   const debouncedQ = useDebounce(q, 400);
+  const searchQ = debouncedQ.trim();
   const [page, setPage] = useState(1);
   const [limit, setLimit] = useState(20);
   const [selectedStudentId, setSelectedStudentId] = useState<string | null>(null);
   const [exportConfirmOpen, setExportConfirmOpen] = useState(false);
   const [exporting, setExporting] = useState(false);
+  const [pruneOpen, setPruneOpen] = useState(false);
+  const [prunePassword, setPrunePassword] = useState('');
+
+  useEffect(() => {
+    setPage(1);
+  }, [searchQ]);
 
   const filters = useQuery({
     queryKey: ['report-filters', assessmentId],
@@ -161,15 +180,16 @@ export function ReportsPage() {
   }, [token, type, gradeId, assessmentId, subjectId]);
 
   const listQuery = useQuery({
-    queryKey: ['report-list', type, gradeId, assessmentId, subjectId, debouncedQ, page, limit],
+    queryKey: ['report-list', type, gradeId, assessmentId, subjectId, searchQ, page, limit],
     enabled: listEnabled,
+    placeholderData: keepPreviousData,
     queryFn: () => {
       const params = new URLSearchParams({
         type,
         page: String(page),
         limit: String(limit),
       });
-      if (debouncedQ) params.set('q', debouncedQ);
+      if (searchQ) params.set('q', searchQ);
       if (gradeId) params.set('gradeId', gradeId);
       if (assessmentId) params.set('assessmentId', assessmentId);
       if (subjectId) params.set('subjectId', subjectId);
@@ -235,6 +255,27 @@ export function ReportsPage() {
     onError: (e: Error) => toast.error(e.message || 'Reset failed'),
   });
 
+  const pruneMut = useMutation({
+    mutationFn: (password: string) =>
+      api<{ ok: true; deleted: Record<string, number> }>('/api/reports/prune', {
+        method: 'POST',
+        token,
+        body: JSON.stringify({ password, confirm: true }),
+      }),
+    onSuccess: (data) => {
+      toast.success(
+        `Pruned ${data.deleted.attempts ?? 0} attempts and ${data.deleted.responses ?? 0} responses`,
+      );
+      setPruneOpen(false);
+      setPrunePassword('');
+      qc.invalidateQueries({ queryKey: ['report-list'] });
+      qc.invalidateQueries({ queryKey: ['report-student'] });
+      qc.invalidateQueries({ queryKey: ['review-queue'] });
+      qc.invalidateQueries({ queryKey: ['dashboard'] });
+    },
+    onError: (e: Error) => toast.error(e.message || 'Prune failed — no data was changed'),
+  });
+
   async function downloadExcel() {
     setExporting(true);
     try {
@@ -278,10 +319,23 @@ export function ReportsPage() {
         title="Reports"
         description="Browse student, grade, assessment, subject, and question performance."
         actions={
-          <Button variant="outline" onClick={() => setExportConfirmOpen(true)}>
-            <Download className="h-4 w-4" />
-            Export Excel
-          </Button>
+          <>
+            <Button
+              variant="outline"
+              className="text-destructive hover:bg-destructive/10 hover:text-destructive"
+              onClick={() => {
+                setPrunePassword('');
+                setPruneOpen(true);
+              }}
+            >
+              <Trash2 className="h-4 w-4" />
+              Prune reports
+            </Button>
+            <Button variant="outline" onClick={() => setExportConfirmOpen(true)}>
+              <Download className="h-4 w-4" />
+              Export Excel
+            </Button>
+          </>
         }
       />
 
@@ -296,6 +350,57 @@ export function ReportsPage() {
         loading={exporting}
         onConfirm={downloadExcel}
       />
+
+      <AlertDialog
+        open={pruneOpen}
+        onOpenChange={(open) => {
+          if (pruneMut.isPending) return;
+          setPruneOpen(open);
+          if (!open) setPrunePassword('');
+        }}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Prune all attempt data?</AlertDialogTitle>
+            <AlertDialogDescription>
+              This permanently deletes every student attempt, response, and restart counter for this
+              school, and resets student assessment status. Questions, assessments, and students stay.
+              Enter your admin password to continue.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <div className="space-y-2 py-1">
+            <Label htmlFor="prune-password">Admin password</Label>
+            <Input
+              id="prune-password"
+              type="password"
+              autoComplete="current-password"
+              value={prunePassword}
+              disabled={pruneMut.isPending}
+              onChange={(e) => setPrunePassword(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && prunePassword.trim() && !pruneMut.isPending) {
+                  e.preventDefault();
+                  pruneMut.mutate(prunePassword);
+                }
+              }}
+            />
+          </div>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={pruneMut.isPending}>Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              variant="destructive"
+              disabled={!prunePassword.trim() || pruneMut.isPending}
+              onClick={(e) => {
+                e.preventDefault();
+                pruneMut.mutate(prunePassword);
+              }}
+            >
+              {pruneMut.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
+              Prune all attempts
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
 
       <Card>
         <CardContent className="space-y-4 pt-5">
@@ -322,10 +427,7 @@ export function ReportsPage() {
               className="pl-9"
               placeholder="Search…"
               value={q}
-              onChange={(e) => {
-                setQ(e.target.value);
-                setPage(1);
-              }}
+              onChange={(e) => setQ(e.target.value)}
             />
           </div>
           <div className="flex w-full flex-col gap-3 sm:w-auto sm:shrink-0 sm:flex-row sm:items-center">
@@ -471,7 +573,9 @@ export function ReportsPage() {
                 <span className="font-medium text-foreground">{detail.data.student.registrationId}</span>
                 <span>·</span>
                 <span>{detail.data.student.grade.label}</span>
-                <Badge>{detail.data.student.status.replace(/_/g, ' ')}</Badge>
+                <Badge tone={progressStatusTone(detail.data.student.status)}>
+                  {progressStatusLabel(detail.data.student.status)}
+                </Badge>
               </div>
             </div>
             <Button variant="outline" size="sm" onClick={() => setSelectedStudentId(null)}>
@@ -501,7 +605,9 @@ export function ReportsPage() {
                         <TableRow key={s.assessmentId}>
                           <TableCell className="font-medium">{s.name}</TableCell>
                           <TableCell>
-                            <Badge tone={resultTone(s.result)}>{s.result ?? 'n/a'}</Badge>
+                            <Badge tone={resultTone(s.result)}>
+                              {s.result ? resultLabel(s.result) : 'n/a'}
+                            </Badge>
                           </TableCell>
                           <TableCell className="whitespace-nowrap">
                             {s.overallPct != null ? `${s.overallPct}%` : '—'}
@@ -519,7 +625,7 @@ export function ReportsPage() {
             {(detail.data.restarts?.length ?? 0) > 0 ? (
               <section className="space-y-3">
                 <h3 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-                  Restart counters (start-over mode)
+                  Restart counters ({timerFunctionLabel('start-over')} mode)
                 </h3>
                 <ul className="divide-y divide-border rounded-xl border border-border">
                   {detail.data.restarts!.map((r) => (
@@ -575,7 +681,7 @@ export function ReportsPage() {
                       <p className="mt-0.5 text-sm text-muted-foreground">
                         {a.score ?? '—'}/{a.maxScore ?? '—'} ({a.pct ?? '—'}%)
                         {a.durationMinutes != null ? ` · ${a.durationMinutes} min` : ''}
-                        {a.autoSubmitted ? ' · auto-submitted' : ''}
+                        {a.autoSubmitted ? ' · Auto-submitted' : ''}
                         {typeof a.restartCount === 'number'
                           ? ` · restarts ${a.restartCount}${
                               a.maxRestarts == null
@@ -586,7 +692,9 @@ export function ReportsPage() {
                       </p>
                     </div>
                     <div className="flex flex-wrap items-center gap-2">
-                      <Badge tone={resultTone(a.result)}>{a.result ?? a.status.replace(/_/g, ' ')}</Badge>
+                      <Badge tone={a.result ? resultTone(a.result) : progressStatusTone(a.status)}>
+                        {a.result ? resultLabel(a.result) : progressStatusLabel(a.status)}
+                      </Badge>
                       {typeof a.restartCount === 'number' && a.restartCount > 0 ? (
                         <Button
                           size="sm"
@@ -624,7 +732,9 @@ export function ReportsPage() {
                             </TableCell>
                             <TableCell className="whitespace-nowrap">
                               {r.isCorrect == null ? (
-                                <Badge>{r.needsReview ? 'review' : 'n/a'}</Badge>
+                                <Badge tone={r.needsReview ? 'warn' : 'default'}>
+                                  {r.needsReview ? 'Needs review' : 'N/A'}
+                                </Badge>
                               ) : r.isCorrect ? (
                                 <span className="inline-flex items-center gap-1 text-sm font-medium text-emerald-700 dark:text-emerald-400">
                                   <CheckCircle2 className="h-3.5 w-3.5" />
@@ -791,14 +901,20 @@ function ReportTable({
                 {String(r.score ?? '—')}/{String(r.maxScore ?? '—')} ({String(r.pct ?? '—')}%)
               </TableCell>
               <TableCell className="whitespace-nowrap">
-                <Badge tone={resultTone(r.result as string | null)}>{String(r.result ?? '—')}</Badge>
+                <Badge tone={resultTone(r.result as string | null)}>
+                  {resultLabel(r.result as string | null)}
+                </Badge>
               </TableCell>
               <TableCell className="whitespace-nowrap">
                 {r.durationMinutes != null ? `${String(r.durationMinutes)} min` : '—'}
               </TableCell>
               <TableCell className="whitespace-nowrap">
-                {String(r.status)}
-                {r.autoSubmitted ? ' (auto)' : ''}
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <Badge tone={progressStatusTone(r.status as string)}>
+                    {progressStatusLabel(r.status as string)}
+                  </Badge>
+                  {r.autoSubmitted ? <Badge tone="warn">Auto</Badge> : null}
+                </div>
               </TableCell>
             </TableRow>
           ))}
@@ -835,9 +951,15 @@ function ReportTable({
                 {r.overallPct != null ? `${String(r.overallPct)}%` : '—'}
               </TableCell>
               <TableCell className="whitespace-nowrap">
-                <Badge tone={resultTone(r.result as string | null)}>{String(r.result ?? '—')}</Badge>
+                <Badge tone={resultTone(r.result as string | null)}>
+                  {resultLabel(r.result as string | null)}
+                </Badge>
               </TableCell>
-              <TableCell className="whitespace-nowrap">{String(r.status ?? '—')}</TableCell>
+              <TableCell className="whitespace-nowrap">
+                <Badge tone={progressStatusTone(r.status as string | null)}>
+                  {progressStatusLabel(r.status as string | null)}
+                </Badge>
+              </TableCell>
             </TableRow>
           ))}
         </TableBody>

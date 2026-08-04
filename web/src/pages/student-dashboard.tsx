@@ -15,6 +15,7 @@ import {
 import { toast } from 'sonner';
 import { api, ApiError } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
+import { progressStatusLabel, progressStatusTone } from '@/lib/labels';
 import { Avatar } from '@/components/ui/avatar';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
@@ -47,17 +48,6 @@ type Dashboard = {
   }[];
   completed: boolean;
 };
-
-function stateTone(state: Dashboard['subjects'][number]['state']): 'success' | 'warn' | 'danger' | 'default' {
-  if (state === 'completed') return 'success';
-  if (state === 'in_progress' || state === 'paused') return 'warn';
-  if (state === 'exhausted') return 'danger';
-  return 'default';
-}
-
-function stateLabel(state: Dashboard['subjects'][number]['state']) {
-  return state.replace(/_/g, ' ');
-}
 
 export function StudentDashboardPage() {
   const { token, user, logout } = useAuth();
@@ -281,7 +271,7 @@ export function StudentDashboardPage() {
                               </span>
                             </p>
                           ) : null}
-                          <Badge tone={stateTone(s.state)}>{stateLabel(s.state)}</Badge>
+                          <Badge tone={progressStatusTone(s.state)}>{progressStatusLabel(s.state)}</Badge>
                           {actionable ? (
                             <Button
                               size="sm"

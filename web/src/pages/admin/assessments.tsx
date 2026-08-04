@@ -18,6 +18,7 @@ import { api } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import { cn } from '@/lib/utils';
 import { useDebounce } from '@/hooks/use-debounce';
+import { assessmentStatusLabel, assessmentStatusTone, timerFunctionLabel } from '@/lib/labels';
 import { PageHeader } from '@/components/admin/page-header';
 import { AdminPagination } from '@/components/admin/pagination';
 import { DataTable, RetryBlock, type Column } from '@/components/admin/data-table';
@@ -99,20 +100,6 @@ function restartModeFromValue(maxRestarts: number | null | undefined): RestartMo
   if (maxRestarts == null) return 'unlimited';
   if (maxRestarts === 0) return 'disabled';
   return 'limited';
-}
-
-function statusTone(status: string): 'success' | 'warn' | 'danger' | 'default' {
-  if (status === 'published') return 'success';
-  if (status === 'draft') return 'warn';
-  if (status === 'closed') return 'danger';
-  return 'default';
-}
-
-function statusLabel(status: string) {
-  if (status === 'published') return 'Published';
-  if (status === 'draft') return 'Draft';
-  if (status === 'closed') return 'Closed';
-  return status;
 }
 
 export function AssessmentsPage() {
@@ -307,7 +294,9 @@ export function AssessmentsPage() {
         key: 'status',
         header: 'Status',
         className: 'whitespace-nowrap',
-        cell: (a) => <Badge tone={statusTone(a.status)}>{statusLabel(a.status)}</Badge>,
+        cell: (a) => (
+          <Badge tone={assessmentStatusTone(a.status)}>{assessmentStatusLabel(a.status)}</Badge>
+        ),
       },
       {
         key: 'config',
@@ -449,7 +438,7 @@ export function AssessmentsPage() {
         description={
           assessments.isPending
             ? 'Create, configure, publish, and update grade assessments.'
-            : `${total} assessment${total === 1 ? '' : 's'}${debouncedQ || statusFilter !== 'all' || gradeFilter !== 'all' ? ' matching filters' : ''} · Server timer mode: ${timerFunction}`
+            : `${total} assessment${total === 1 ? '' : 's'}${debouncedQ || statusFilter !== 'all' || gradeFilter !== 'all' ? ' matching filters' : ''} · Server timer mode: ${timerFunctionLabel(timerFunction)}`
         }
         actions={
           <Button onClick={openCreate}>
@@ -655,8 +644,8 @@ export function AssessmentsPage() {
               <div className="space-y-2">
                 <Label>Max restarts (per subject)</Label>
                 <p className="text-xs text-muted-foreground">
-                  Applies when server <code className="text-foreground">TIMER_FUNCTION=start-over</code>. Current
-                  mode: {timerFunction}.
+                  Applies when server timer mode is {timerFunctionLabel('start-over')}. Current mode:{' '}
+                  {timerFunctionLabel(timerFunction)}.
                 </p>
                 <Select
                   value={form.restartMode}

@@ -22,12 +22,6 @@ enum QuestionType {
   image_selection
 }
 
-enum Difficulty {
-  easy
-  medium
-  hard
-}
-
 enum QuestionStatus {
   active
   inactive
@@ -225,7 +219,6 @@ model Question {
   gradeId       String         @map("grade_id")
   subjectId     String         @map("subject_id")
   type          QuestionType
-  difficulty    Difficulty     @default(medium)
   content       Json
   correctAnswer Json?          @map("correct_answer")
   explanation   String?

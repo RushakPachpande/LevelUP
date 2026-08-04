@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import { z } from 'zod';
+import bcrypt from 'bcryptjs';
 import ExcelJS from 'exceljs';
 import { prisma } from '../../lib/prisma.js';
 import { AppError } from '../../lib/errors.js';
@@ -16,6 +17,58 @@ import {
 
 export const reportsRouter = Router();
 reportsRouter.use(requireAuth, requireAdmin);
+
+/**
+ * TEMPORARY (testing only): wipe all attempt/report data for this school so
+ * students can start fresh. Does not delete students, questions, assessments, etc.
+ * Requires admin password + confirm:true. Any failed check leaves data intact.
+ * Remove this route when no longer needed.
+ */
+reportsRouter.post(
+  '/prune',
+  validateBody(
+    z.object({
+      password: z.string().min(1, 'Password is required'),
+      confirm: z.literal(true),
+    }),
+  ),
+  async (req: AuthedRequest, res, next) => {
+    try {
+      const schoolId = req.auth!.schoolId!;
+      const { password } = req.body as { password: string; confirm: true };
+
+      const user = await prisma.user.findFirst({
+        where: { id: req.auth!.sub, schoolId, isActive: true },
+      });
+      if (!user) throw new AppError(401, 'Unauthorized');
+
+      const passwordOk = await bcrypt.compare(password, user.passwordHash);
+      if (!passwordOk) throw new AppError(403, 'Invalid password');
+
+      const deleted = await prisma.$transaction(async (tx) => {
+        const responses = await tx.attemptResponse.deleteMany({
+          where: { attempt: { schoolId } },
+        });
+        const attempts = await tx.subjectAttempt.deleteMany({ where: { schoolId } });
+        const restarts = await tx.subjectAttemptRestart.deleteMany({ where: { schoolId } });
+        const students = await tx.student.updateMany({
+          where: { schoolId, status: { not: 'not_started' } },
+          data: { status: 'not_started' },
+        });
+        return {
+          responses: responses.count,
+          attempts: attempts.count,
+          restarts: restarts.count,
+          studentsReset: students.count,
+        };
+      });
+
+      res.json({ ok: true, temporary: true, deleted });
+    } catch (err) {
+      next(err);
+    }
+  },
+);
 
 reportsRouter.get('/dashboard', async (req: AuthedRequest, res, next) => {
   try {

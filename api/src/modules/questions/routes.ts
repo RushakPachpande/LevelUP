@@ -4,7 +4,7 @@ import multer from 'multer';
 import { parse } from 'csv-parse/sync';
 import { stringify } from 'csv-stringify/sync';
 import ExcelJS from 'exceljs';
-import { QuestionType, Difficulty, QuestionStatus } from '@prisma/client';
+import { QuestionType, QuestionStatus } from '@prisma/client';
 import { prisma } from '../../lib/prisma.js';
 import { AppError } from '../../lib/errors.js';
 import { validateBody } from '../../middleware/validate.js';
@@ -28,7 +28,6 @@ const questionSchema = z.object({
   subjectId: z.string().uuid(),
   assessmentId: z.string().uuid().optional(),
   type: z.nativeEnum(QuestionType),
-  difficulty: z.nativeEnum(Difficulty).optional().default('medium'),
   content: z.record(z.unknown()),
   correctAnswer: z.unknown().optional().nullable(),
   explanation: z.string().optional().nullable(),
@@ -481,7 +480,6 @@ questionsRouter.post('/', validateBody(questionSchema), async (req: AuthedReques
         gradeId: createData.gradeId,
         subjectId: createData.subjectId,
         type: createData.type,
-        difficulty: createData.difficulty,
         content: createData.content as object,
         correctAnswer: createData.correctAnswer as object | undefined,
         explanation: createData.explanation ?? null,

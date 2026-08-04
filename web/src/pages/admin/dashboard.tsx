@@ -4,6 +4,7 @@ import { BookOpenCheck, ClipboardList, FileQuestion, Timer, Users } from 'lucide
 import { motion } from 'framer-motion';
 import { api } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
+import { progressStatusLabel, progressStatusTone } from '@/lib/labels';
 import { PageHeader } from '@/components/admin/page-header';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Skeleton } from '@/components/ui/skeleton';
@@ -91,7 +92,7 @@ export function AdminDashboardPage() {
                     {r.student} · {r.subject}
                   </span>
                   <span className="flex items-center gap-2 text-muted-foreground">
-                    <Badge tone="default">{r.status}</Badge>
+                    <Badge tone={progressStatusTone(r.status)}>{progressStatusLabel(r.status)}</Badge>
                     {new Date(r.updatedAt).toLocaleString()}
                   </span>
                 </li>

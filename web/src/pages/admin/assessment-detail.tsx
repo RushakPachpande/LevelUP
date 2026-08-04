@@ -5,6 +5,7 @@ import { ArrowLeft, FileQuestion, Loader2, Power, PowerOff } from 'lucide-react'
 import { toast } from 'sonner';
 import { api } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
+import { assessmentStatusLabel, assessmentStatusTone } from '@/lib/labels';
 import { PageHeader } from '@/components/admin/page-header';
 import { RetryBlock } from '@/components/admin/data-table';
 import { Button } from '@/components/ui/button';
@@ -26,13 +27,6 @@ type Assessment = {
   grade: { id: string; label: string };
   subjects: { subjectId: string; sortOrder: number; subject: { id: string; name: string } }[];
 };
-
-function statusTone(status: string): 'success' | 'warn' | 'danger' | 'default' {
-  if (status === 'published') return 'success';
-  if (status === 'draft') return 'warn';
-  if (status === 'closed') return 'danger';
-  return 'default';
-}
 
 export function AssessmentDetailPage() {
   const { assessmentId } = useParams();
@@ -90,7 +84,7 @@ export function AssessmentDetailPage() {
         actions={
           a ? (
             <>
-              <Badge tone={statusTone(a.status)}>{a.status}</Badge>
+              <Badge tone={assessmentStatusTone(a.status)}>{assessmentStatusLabel(a.status)}</Badge>
               {a.status === 'draft' || a.status === 'closed' ? (
                 <Button size="sm" disabled={statusMut.isPending} onClick={() => setStatusConfirm('publish')}>
                   {statusMut.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Power className="h-4 w-4" />}

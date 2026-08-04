@@ -1,5 +1,5 @@
-import { useMemo, useRef, useState, type FormEvent } from 'react';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   ChevronDown,
   Download,
@@ -90,6 +90,7 @@ export function StudentsPage() {
 
   const [q, setQ] = useState('');
   const debouncedQ = useDebounce(q, 400);
+  const searchQ = debouncedQ.trim();
   const [gradeFilter, setGradeFilter] = useState<string>('all');
   const [page, setPage] = useState(1);
   const [limit, setLimit] = useState(20);
@@ -100,6 +101,10 @@ export function StudentsPage() {
   const [importing, setImporting] = useState(false);
   const [sampleDownload, setSampleDownload] = useState<'csv' | 'xlsx' | null>(null);
   const [deactivateTarget, setDeactivateTarget] = useState<Student | null>(null);
+
+  useEffect(() => {
+    setPage(1);
+  }, [searchQ]);
 
   const grades = useQuery({
     queryKey: ['grades'],
@@ -113,14 +118,15 @@ export function StudentsPage() {
   );
 
   const students = useQuery({
-    queryKey: ['students', debouncedQ, gradeFilter, page, limit],
+    queryKey: ['students', searchQ, gradeFilter, page, limit],
     enabled: !!token,
+    placeholderData: keepPreviousData,
     queryFn: () => {
       const params = new URLSearchParams({
         page: String(page),
         limit: String(limit),
       });
-      if (debouncedQ) params.set('q', debouncedQ);
+      if (searchQ) params.set('q', searchQ);
       if (gradeFilter !== 'all') params.set('gradeId', gradeFilter);
       return api<{ students: Student[]; total: number; page: number; limit: number }>(
         `/api/students?${params}`,
@@ -416,10 +422,7 @@ export function StudentsPage() {
             className="pl-9"
             placeholder="Search by name, reg ID, email…"
             value={q}
-            onChange={(e) => {
-              setQ(e.target.value);
-              setPage(1);
-            }}
+            onChange={(e) => setQ(e.target.value)}
           />
         </div>
         <Select

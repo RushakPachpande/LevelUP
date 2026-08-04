@@ -1,6 +1,6 @@
-import { useMemo, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { Link, Navigate, useParams } from 'react-router-dom';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   AlertCircle,
   AlertTriangle,
@@ -19,6 +19,7 @@ import { API_URL, api } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import { useDebounce } from '@/hooks/use-debounce';
 import { QUESTION_TYPES, questionTypeLabel } from '@/lib/question-types';
+import { activeStatusLabel, activeStatusTone } from '@/lib/labels';
 import { resolveMediaUrl } from '@/lib/media';
 import { PageHeader } from '@/components/admin/page-header';
 import { AdminPagination } from '@/components/admin/pagination';
@@ -157,6 +158,7 @@ export function QuestionsPage() {
   const qc = useQueryClient();
   const [q, setQ] = useState('');
   const debouncedQ = useDebounce(q, 400);
+  const searchQ = debouncedQ.trim();
   const [page, setPage] = useState(1);
   const [limit, setLimit] = useState(20);
   const [open, setOpen] = useState(false);
@@ -168,6 +170,10 @@ export function QuestionsPage() {
   const [sampleConfirmOpen, setSampleConfirmOpen] = useState(false);
 
   const nested = !!assessmentId && !!subjectId;
+
+  useEffect(() => {
+    setPage(1);
+  }, [searchQ]);
 
   const assessment = useQuery({
     queryKey: ['assessment', assessmentId],
@@ -195,8 +201,9 @@ export function QuestionsPage() {
   const subjectCode = round?.subject.code ?? '';
 
   const questions = useQuery({
-    queryKey: ['questions', gradeId, subjectId, debouncedQ, page, limit],
+    queryKey: ['questions', gradeId, subjectId, searchQ, page, limit],
     enabled: !!token && nested && !!gradeId && !!subjectId,
+    placeholderData: keepPreviousData,
     queryFn: () => {
       const params = new URLSearchParams({
         gradeId,
@@ -204,7 +211,7 @@ export function QuestionsPage() {
         page: String(page),
         limit: String(limit),
       });
-      if (debouncedQ) params.set('q', debouncedQ);
+      if (searchQ) params.set('q', searchQ);
       return api<{ questions: Question[]; total: number; page: number; limit: number }>(
         `/api/questions?${params}`,
         { token },
@@ -510,7 +517,9 @@ export function QuestionsPage() {
       {
         key: 'status',
         header: 'Status',
-        cell: (row) => <Badge tone={row.status === 'active' ? 'success' : 'danger'}>{row.status}</Badge>,
+        cell: (row) => (
+          <Badge tone={activeStatusTone(row.status)}>{activeStatusLabel(row.status)}</Badge>
+        ),
       },
       {
         key: 'actions',
@@ -613,10 +622,7 @@ export function QuestionsPage() {
             className="pl-9"
             placeholder="Search questions…"
             value={q}
-            onChange={(e) => {
-              setQ(e.target.value);
-              setPage(1);
-            }}
+            onChange={(e) => setQ(e.target.value)}
           />
         </div>
       </div>
