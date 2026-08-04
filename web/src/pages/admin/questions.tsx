@@ -1,7 +1,19 @@
 import { useMemo, useState, type FormEvent } from 'react';
 import { Link, Navigate, useParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowLeft, ImagePlus, Loader2, Pencil, Plus, Search, Trash2, Upload } from 'lucide-react';
+import {
+  AlertCircle,
+  AlertTriangle,
+  ArrowLeft,
+  CheckCircle2,
+  ImagePlus,
+  Loader2,
+  Pencil,
+  Plus,
+  Search,
+  Trash2,
+  Upload,
+} from 'lucide-react';
 import { toast } from 'sonner';
 import { API_URL, api } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
@@ -24,8 +36,27 @@ import {
 } from '@/components/ui/select';
 import { Textarea } from '@/components/ui/textarea';
 import { Badge } from '@/components/ui/badge';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog';
 import { Sheet, SheetBody, SheetContent, SheetFooter, SheetHeader, SheetTitle } from '@/components/ui/sheet';
 import { UPLOAD_LIMITS, assertFileSize, formatMb } from '@/lib/upload-limits';
+import { cn } from '@/lib/utils';
+
+type ImportResultKind = 'success' | 'warning' | 'error';
+
+type ImportResult = {
+  kind: ImportResultKind;
+  title: string;
+  summary: string;
+  issues: string[];
+  tip?: string;
+  created?: number;
+};
 
 type OptionRow = { id: string; text: string; correct: boolean; imageUrl?: string };
 
@@ -131,6 +162,7 @@ export function QuestionsPage() {
   const [editingId, setEditingId] = useState<string | null>(null);
   const [form, setForm] = useState<FormState>(emptyForm());
   const [importing, setImporting] = useState(false);
+  const [importResult, setImportResult] = useState<ImportResult | null>(null);
   const [uploading, setUploading] = useState(false);
 
   const nested = !!assessmentId && !!subjectId;
@@ -144,15 +176,21 @@ export function QuestionsPage() {
           id: string;
           name: string;
           gradeId: string;
-          grade: { label: string };
-          subjects: { subjectId: string; subject: { id: string; name: string } }[];
+          grade: { label: string; level: number };
+          subjects: {
+            subjectId: string;
+            subject: { id: string; name: string; code: string };
+          }[];
         };
       }>(`/api/assessments/${assessmentId}`, { token }),
   });
 
   const gradeId = assessment.data?.assessment.gradeId ?? '';
+  const gradeLabel = assessment.data?.assessment.grade.label ?? 'this grade';
+  const gradeLevel = assessment.data?.assessment.grade.level;
   const round = assessment.data?.assessment.subjects.find((s) => s.subjectId === subjectId);
   const subjectName = round?.subject.name ?? 'Round';
+  const subjectCode = round?.subject.code ?? '';
 
   const questions = useQuery({
     queryKey: ['questions', gradeId, subjectId, debouncedQ, page, limit],
@@ -242,24 +280,111 @@ export function QuestionsPage() {
     onError: (e: Error) => toast.error(e.message || 'Save failed'),
   });
 
+  function openImportResult(result: ImportResult) {
+    setImportResult(result);
+  }
+
   async function importFile(file: File) {
+    if (!gradeId || !subjectId || !assessmentId) {
+      openImportResult({
+        kind: 'error',
+        title: 'Cannot import',
+        summary:
+          'This page is missing assessment, grade, or subject context. Go back to the assessment and open the subject questions again.',
+        issues: [],
+      });
+      return;
+    }
     setImporting(true);
     try {
       assertFileSize(file, UPLOAD_LIMITS.importBytes, 'Import file');
       const fd = new FormData();
       fd.append('file', file);
+      fd.append('gradeId', gradeId);
+      fd.append('subjectId', subjectId);
+      fd.append('assessmentId', assessmentId);
       const res = await fetch(`${API_URL}/api/questions/import`, {
         method: 'POST',
         credentials: 'include',
         headers: { Authorization: `Bearer ${token}` },
         body: fd,
       });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'Import failed');
-      toast.success(`Imported ${data.created} questions`);
+      const data = (await res.json()) as {
+        error?: string;
+        created?: number;
+        errors?: string[];
+      };
+      const rowErrors = Array.isArray(data.errors) ? data.errors : [];
+      const contextHint =
+        gradeLevel != null && subjectCode
+          ? `This page is ${gradeLabel} · ${subjectName}. Every spreadsheet row must use gradeLevel ${gradeLevel} and subjectCode "${subjectCode}".`
+          : `This page is ${gradeLabel} · ${subjectName}. Every spreadsheet row must match this grade and subject.`;
+
+      if (!res.ok) {
+        const isContextMismatch = rowErrors.some(
+          (e) => e.includes('Wrong grade') || e.includes('Wrong subject'),
+        );
+        openImportResult({
+          kind: 'error',
+          title: 'Import blocked — nothing was saved',
+          summary:
+            data.error ||
+            `The file does not match ${gradeLabel} · ${subjectName}. No questions were imported.`,
+          issues: rowErrors.length
+            ? rowErrors
+            : [contextHint, 'Check the Instructions sheet in the sample Excel for the required columns.'],
+          tip: isContextMismatch
+            ? `In the Questions sheet, set every row’s gradeLevel to ${gradeLevel ?? 'this grade’s level'} and subjectCode to "${subjectCode || subjectName}", then import again.`
+            : 'Open the sample Excel Instructions sheet, fix the listed issues, and try again.',
+          created: 0,
+        });
+        return;
+      }
+
+      const created = data.created ?? 0;
+      if (created === 0) {
+        openImportResult({
+          kind: 'error',
+          title: 'Import finished with no questions added',
+          summary: rowErrors.length
+            ? `We could not create any questions for ${gradeLabel} · ${subjectName}. Fix the row issues below and try again.`
+            : `No questions were created for ${gradeLabel} · ${subjectName}. Check that the Questions sheet has data rows.`,
+          issues: rowErrors,
+          tip: 'Fix the listed rows in your spreadsheet (question type, options, or correctAnswer), then import again.',
+          created: 0,
+        });
+        return;
+      }
+
+      if (rowErrors.length) {
+        openImportResult({
+          kind: 'warning',
+          title: `Imported ${created} question${created === 1 ? '' : 's'} with some row problems`,
+          summary: `${created} question${created === 1 ? '' : 's'} saved under ${gradeLabel} · ${subjectName}. ${rowErrors.length} row${rowErrors.length === 1 ? '' : 's'} were skipped.`,
+          issues: rowErrors,
+          tip: 'Fix the skipped rows in your spreadsheet and import again. Already-saved questions will stay.',
+          created,
+        });
+      } else {
+        openImportResult({
+          kind: 'success',
+          title: `Imported ${created} question${created === 1 ? '' : 's'}`,
+          summary: `All rows were saved under ${gradeLabel} · ${subjectName}.`,
+          issues: [],
+          created,
+        });
+      }
       qc.invalidateQueries({ queryKey: ['questions', gradeId, subjectId] });
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : 'Import failed');
+      openImportResult({
+        kind: 'error',
+        title: 'Import failed',
+        summary:
+          e instanceof Error
+            ? e.message
+            : 'Something went wrong while uploading the file. Please try again.',
+        issues: [],
+      });
     } finally {
       setImporting(false);
     }
@@ -515,6 +640,98 @@ export function QuestionsPage() {
           }
         />
       )}
+
+      <Dialog
+        open={!!importResult}
+        onOpenChange={(next) => {
+          if (!next) setImportResult(null);
+        }}
+      >
+        <DialogContent className="flex max-h-[min(85vh,40rem)] max-w-lg flex-col gap-0 overflow-hidden p-0 sm:max-w-xl">
+          {importResult ? (
+            <>
+              <DialogHeader className="shrink-0 space-y-3 border-b border-border px-6 py-5 pr-12">
+                <div className="flex items-start gap-3">
+                  <span
+                    className={cn(
+                      'mt-0.5 flex size-9 shrink-0 items-center justify-center rounded-full',
+                      importResult.kind === 'success' && 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-400',
+                      importResult.kind === 'warning' && 'bg-amber-500/15 text-amber-700 dark:text-amber-400',
+                      importResult.kind === 'error' && 'bg-destructive/15 text-destructive',
+                    )}
+                  >
+                    {importResult.kind === 'success' ? (
+                      <CheckCircle2 className="size-5" />
+                    ) : importResult.kind === 'warning' ? (
+                      <AlertTriangle className="size-5" />
+                    ) : (
+                      <AlertCircle className="size-5" />
+                    )}
+                  </span>
+                  <div className="min-w-0 space-y-1">
+                    <DialogTitle>{importResult.title}</DialogTitle>
+                    <DialogDescription className="text-sm leading-relaxed text-muted-foreground">
+                      {importResult.summary}
+                    </DialogDescription>
+                  </div>
+                </div>
+                {importResult.created != null ? (
+                  <div className="flex flex-wrap gap-2 pl-12">
+                    <Badge
+                      tone={
+                        importResult.kind === 'error'
+                          ? 'danger'
+                          : importResult.kind === 'warning'
+                            ? 'warn'
+                            : 'success'
+                      }
+                    >
+                      {importResult.created} created
+                    </Badge>
+                    {importResult.issues.length > 0 ? (
+                      <Badge tone="default">
+                        {importResult.issues.length} issue{importResult.issues.length === 1 ? '' : 's'}
+                      </Badge>
+                    ) : null}
+                  </div>
+                ) : null}
+              </DialogHeader>
+
+              <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-6 py-4">
+                {importResult.issues.length > 0 ? (
+                  <section className="space-y-2">
+                    <h3 className="text-sm font-medium text-foreground">Details</h3>
+                    <ul className="space-y-2 rounded-lg border border-border bg-muted/40 p-3">
+                      {importResult.issues.map((issue, index) => (
+                        <li
+                          key={`${index}-${issue.slice(0, 24)}`}
+                          className="flex gap-2 text-sm leading-relaxed text-foreground"
+                        >
+                          <span className="mt-0.5 shrink-0 font-medium text-muted-foreground">{index + 1}.</span>
+                          <span className="min-w-0 break-words">{issue}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  </section>
+                ) : null}
+
+                {importResult.tip ? (
+                  <section className="rounded-lg border border-border bg-card px-3 py-3">
+                    <h3 className="text-sm font-medium text-foreground">What to do next</h3>
+                    <p className="mt-1 text-sm leading-relaxed text-muted-foreground">{importResult.tip}</p>
+                  </section>
+                ) : null}
+              </div>
+
+              <div className="shrink-0 border-t border-border px-6 py-4">
+                <Button className="w-full sm:w-auto" onClick={() => setImportResult(null)}>
+                  Close
+                </Button>
+              </div>
+            </>
+          ) : null}
+        </DialogContent>
+      </Dialog>
 
       <Sheet open={open} onOpenChange={setOpen}>
         <SheetContent className="max-w-xl">

@@ -269,9 +269,12 @@ questionsRouter.get('/samples/xlsx', async (_req, res, next) => {
       '',
       '1. Use the Questions sheet only for data (do not rename columns).',
       '2. Pick type from the dropdown in the type column.',
-      '3. gradeLevel and subjectCode must match values already set up in LevelUp (e.g. 5 and english).',
-      '4. Put each choice in its own column (option1–option6). Leave unused option cells blank.',
-      '5. correctAnswer rules depend on type (see below). Match option text exactly when required.',
+      '3. IMPORTANT: Set gradeLevel and subjectCode to match the assessment subject you are importing into.',
+      '   Example: importing on a Grade 6 History page requires gradeLevel=6 and subjectCode=history (your school’s subject code).',
+      '   If any row uses a different grade or subject, the entire import is rejected and nothing is saved.',
+      '4. Sample rows below use grade 5 / english only as examples — change them before importing elsewhere.',
+      '5. Put each choice in its own column (option1–option6). Leave unused option cells blank.',
+      '6. correctAnswer rules depend on type (see below). Match option text exactly when required.',
       '',
       'Type fill rules',
       '• single_mcq / image_mcq — Fill ≥2 options. correctAnswer = exact text of the one correct option. Optional stemImageUrl for a question image.',
@@ -281,14 +284,18 @@ questionsRouter.get('/samples/xlsx', async (_req, res, next) => {
       '• short_text / long_text — Leave options blank. correctAnswer = reference answer text.',
       '• image_selection — Put image URLs in option1–option6 (≥2). Labels become A, B, C… correctAnswer = ids (a|c) or 1-based indexes (1|3).',
       '',
-      'Delete the sample example rows before importing your own questions (or keep them if they match your grade/subject).',
+      'Delete or edit the sample example rows so they match your target grade/subject before importing.',
       'Import accepts this Excel file (or CSV with the same columns). Legacy pipe-separated "options" column is still accepted if present.',
     ];
     instructionLines.forEach((line, i) => {
       const row = instructions.getRow(i + 1);
       row.getCell(1).value = line;
       if (i === 0) row.font = { bold: true, size: 14 };
-      if (line.startsWith('Type fill rules') || line.startsWith('How to fill')) {
+      if (
+        line.startsWith('Type fill rules') ||
+        line.startsWith('How to fill') ||
+        line.startsWith('3. IMPORTANT')
+      ) {
         row.font = { bold: true, size: 12 };
       }
     });
@@ -576,10 +583,24 @@ questionsRouter.post('/import', importUpload.single('file'), async (req: AuthedR
   try {
     const schoolId = req.auth!.schoolId!;
     if (!req.file) throw new AppError(400, 'File required');
-    const grades = await prisma.grade.findMany({ where: { schoolId } });
-    const subjects = await prisma.subject.findMany({ where: { schoolId } });
-    const gradeByLevel = new Map(grades.map((g) => [g.level, g.id]));
-    const subjectByCode = new Map(subjects.map((s) => [s.code, s.id]));
+
+    const gradeId = String(req.body.gradeId ?? '');
+    const subjectId = String(req.body.subjectId ?? '');
+    const assessmentId = String(req.body.assessmentId ?? '');
+    if (!gradeId || !subjectId || !assessmentId) {
+      throw new AppError(400, 'gradeId, subjectId, and assessmentId are required for import');
+    }
+
+    await assertGradeSubjectContext(schoolId, gradeId, subjectId, assessmentId);
+
+    const [grade, subject] = await Promise.all([
+      prisma.grade.findFirst({ where: { id: gradeId, schoolId } }),
+      prisma.subject.findFirst({ where: { id: subjectId, schoolId } }),
+    ]);
+    if (!grade || !subject) throw new AppError(400, 'Invalid grade or subject');
+
+    const expectedLevel = grade.level;
+    const expectedSubjectCode = subject.code.toLowerCase();
 
     let rows: ImportRow[] = [];
     const name = req.file.originalname.toLowerCase();
@@ -630,13 +651,41 @@ questionsRouter.post('/import', importUpload.single('file'), async (req: AuthedR
       throw new AppError(400, 'Only CSV or Excel files are supported');
     }
 
+    if (!rows.length) {
+      throw new AppError(400, 'No question rows found');
+    }
+
+    // All-or-nothing: every row must target this assessment's grade + subject
+    const contextErrors: string[] = [];
+    for (const [i, row] of rows.entries()) {
+      const rowNum = i + 1;
+      const level = Number(row.gradeLevel);
+      const code = (row.subjectCode ?? '').trim().toLowerCase();
+      const gotGrade = String(row.gradeLevel ?? '').trim() || '(blank)';
+      const gotSubject = String(row.subjectCode ?? '').trim() || '(blank)';
+      if (!Number.isFinite(level) || level !== expectedLevel) {
+        contextErrors.push(
+          `Row ${rowNum}: Wrong grade — you are importing into ${grade.label} (gradeLevel ${expectedLevel}), but this row has gradeLevel ${gotGrade}.`,
+        );
+      }
+      if (!code || code !== expectedSubjectCode) {
+        contextErrors.push(
+          `Row ${rowNum}: Wrong subject — you are importing into ${subject.name} (subjectCode "${subject.code}"), but this row has subjectCode ${gotSubject}.`,
+        );
+      }
+    }
+    if (contextErrors.length) {
+      return res.status(400).json({
+        error: `Import blocked for ${grade.label} · ${subject.name}. Every row in the sheet must use gradeLevel ${expectedLevel} and subjectCode "${subject.code}". Nothing was saved — update those columns to match this page, then try again.`,
+        errors: contextErrors,
+        created: 0,
+      });
+    }
+
     let created = 0;
     const errors: string[] = [];
     for (const [i, row] of rows.entries()) {
       try {
-        const gradeId = gradeByLevel.get(row.gradeLevel);
-        const subjectId = subjectByCode.get(row.subjectCode);
-        if (!gradeId || !subjectId) throw new Error('Invalid grade or subject');
         const built = buildQuestionFromImportRow(row);
         await prisma.question.create({
           data: {
