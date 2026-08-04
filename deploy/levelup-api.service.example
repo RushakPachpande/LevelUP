@@ -1,0 +1,30 @@
+# systemd unit for LevelUp API (production).
+# 1. Edit paths/user below
+# 2. sudo cp deploy/levelup-api.service.example /etc/systemd/system/levelup-api.service
+# 3. sudo systemctl daemon-reload
+# 4. sudo systemctl enable --now levelup-api
+# 5. sudo systemctl status levelup-api
+
+[Unit]
+Description=LevelUp API
+After=network.target docker.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=www-data
+Group=www-data
+WorkingDirectory=/var/www/levelup/api
+Environment=NODE_ENV=production
+EnvironmentFile=/var/www/levelup/api/.env
+ExecStart=/usr/bin/node dist/index.js
+Restart=always
+RestartSec=5
+# Single process — in-process attempt sweeper is not multi-instance safe.
+
+# Hardening
+NoNewPrivileges=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

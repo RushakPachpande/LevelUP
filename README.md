@@ -14,6 +14,7 @@ See [HOW-TO-RUN.md](HOW-TO-RUN.md) for local setup.
 - [docs/PRD.md](docs/PRD.md)
 - [docs/BRD (RAW IDEA).md](docs/BRD%20(RAW%20IDEA).md)
 - [docs/Configurable Assessment Timer Behaviour.md](docs/Configurable%20Assessment%20Timer%20Behaviour.md)
+- [docs/PRODUCTION-HOSTING.md](docs/PRODUCTION-HOSTING.md) — production VPS + nginx
 
 `reference-apps/` is legacy reference only and is not part of the runtime.
 

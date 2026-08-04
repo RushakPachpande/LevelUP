@@ -104,12 +104,14 @@ Without `OPENROUTER_API_KEY`, clear local matches still auto-pass; everything el
 
 ---
 
-## Production notes (later)
+## Production hosting
 
-- Host `api` on a VPS; host `web` as static files with `VITE_API_URL` + CORS allowlist.
-- JWT Bearer auth is used (cross-origin friendly).
-- Uploads are local (`STORAGE_PROVIDER=local`); `s3` stub exists for future buckets.
-- Docker Compose currently runs **db only**; API/web Docker images come in a later phase.
+See [docs/PRODUCTION-HOSTING.md](docs/PRODUCTION-HOSTING.md) for same-VPS deploy with existing nginx:
+
+- Frontend: `levelup.yourdomain.com` (static build)
+- API: `api.levelup.yourdomain.com` → Node on `127.0.0.1` via systemd
+
+Local Compose remains **db only** (`docker compose up -d db`). Uploads stay local (`STORAGE_PROVIDER=local`) unless you implement S3 later.
 
 ---
 

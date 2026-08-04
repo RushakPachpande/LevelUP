@@ -6,7 +6,10 @@ const envSchema = z.object({
   JWT_SECRET: z.string().min(16),
   JWT_EXPIRES_IN: z.string().default('15m'),
   PORT: z.coerce.number().default(3000),
+  /** Bind address. Use 127.0.0.1 in production behind nginx. */
+  HOST: z.string().default('0.0.0.0'),
   UPLOAD_DIR: z.string().default('./uploads'),
+
   CORS_ORIGIN: z.string().default('http://localhost:5173'),
   OPENROUTER_API_KEY: z.string().optional().default(''),
   OPENROUTER_MODEL: z.string().default('openai/gpt-4o-mini'),
