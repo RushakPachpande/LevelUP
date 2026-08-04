@@ -6,6 +6,14 @@ import { Button } from '@/components/ui/button';
 import { Calendar } from '@/components/ui/calendar';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { Label } from '@/components/ui/label';
+import {
+  Select,
+  SelectContent,
+  SelectGroup,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
 
 type Props = {
   value?: Date | null;
@@ -69,33 +77,42 @@ export function DateTimePicker({
         <PopoverContent className="w-auto p-0" align="start">
           <Calendar mode="single" selected={value ?? undefined} onSelect={setDatePart} />
           <div className="flex items-end gap-3 border-t border-border p-3">
-            <div className="space-y-1">
+            <div className="flex flex-col gap-1">
               <Label className="text-xs">Hour</Label>
-              <select
-                className="flex h-9 rounded-md border border-input bg-card px-2 text-sm"
-                value={hours}
-                onChange={(e) => setTimePart(Number(e.target.value), minutes)}
-              >
-                {hourOptions.map((h) => (
-                  <option key={h} value={h}>
-                    {pad(h)}
-                  </option>
-                ))}
-              </select>
+              <Select value={String(hours)} onValueChange={(v) => setTimePart(Number(v), minutes)}>
+                <SelectTrigger size="sm" className="w-[4.5rem]">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectGroup>
+                    {hourOptions.map((h) => (
+                      <SelectItem key={h} value={String(h)}>
+                        {pad(h)}
+                      </SelectItem>
+                    ))}
+                  </SelectGroup>
+                </SelectContent>
+              </Select>
             </div>
-            <div className="space-y-1">
+            <div className="flex flex-col gap-1">
               <Label className="text-xs">Minute</Label>
-              <select
-                className="flex h-9 rounded-md border border-input bg-card px-2 text-sm"
-                value={minutes - (minutes % 5)}
-                onChange={(e) => setTimePart(hours, Number(e.target.value))}
+              <Select
+                value={String(minutes - (minutes % 5))}
+                onValueChange={(v) => setTimePart(hours, Number(v))}
               >
-                {minuteOptions.map((m) => (
-                  <option key={m} value={m}>
-                    {pad(m)}
-                  </option>
-                ))}
-              </select>
+                <SelectTrigger size="sm" className="w-[4.5rem]">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectGroup>
+                    {minuteOptions.map((m) => (
+                      <SelectItem key={m} value={String(m)}>
+                        {pad(m)}
+                      </SelectItem>
+                    ))}
+                  </SelectGroup>
+                </SelectContent>
+              </Select>
             </div>
             <Button type="button" size="sm" onClick={() => setOpen(false)}>
               Done

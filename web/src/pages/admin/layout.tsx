@@ -239,15 +239,6 @@ export function AdminLayout() {
                 </DropdownMenuItem>
               </DropdownMenuContent>
             </DropdownMenu>
-            <Button
-              variant="outline"
-              size="icon"
-              className="hidden sm:inline-flex"
-              title="Log out"
-              onClick={() => setLogoutOpen(true)}
-            >
-              <LogOut className="h-4 w-4" />
-            </Button>
             <input
               ref={avatarInputRef}
               type="file"

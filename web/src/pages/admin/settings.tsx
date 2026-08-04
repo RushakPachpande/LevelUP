@@ -324,6 +324,109 @@ export function SettingsPage() {
     <div className="space-y-6">
       <PageHeader title="Settings" description="School configuration, subjects, grades, and account security." />
 
+      <div className="grid gap-6 lg:grid-cols-2">
+        <Card>
+          <CardHeader className="flex-row items-center justify-between space-y-0">
+            <div>
+              <CardTitle>Grades</CardTitle>
+              <CardDescription className="mt-1">Add and activate grade levels for your school.</CardDescription>
+            </div>
+            <Button size="sm" onClick={openCreateGrade}>
+              <Plus className="h-4 w-4" />
+              Add
+            </Button>
+          </CardHeader>
+          <CardContent>
+            {grades.isPending ? (
+              <div className="space-y-2">
+                {Array.from({ length: 4 }).map((_, i) => (
+                  <Skeleton key={i} className="h-10 w-full" />
+                ))}
+              </div>
+            ) : (
+              <ul className="space-y-2 text-sm">
+                {(grades.data?.grades ?? []).map((g) => (
+                  <li key={g.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border px-3 py-2">
+                    <span>
+                      {g.label} <span className="text-muted-foreground">(level {g.level})</span>
+                    </span>
+                    <div className="flex items-center gap-2">
+                      <Badge tone={g.isActive ? 'success' : 'danger'}>{g.isActive ? 'Active' : 'Off'}</Badge>
+                      <Button size="sm" variant="outline" onClick={() => openEditGrade(g)}>
+                        <Pencil className="h-4 w-4" />
+                        Edit
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant={g.isActive ? 'destructive' : 'secondary'}
+                        onClick={() => (g.isActive ? setDeactivateGrade(g) : toggleGrade.mutate(g))}
+                      >
+                        {g.isActive ? <PowerOff className="h-4 w-4" /> : <Power className="h-4 w-4" />}
+                        {g.isActive ? 'Deactivate' : 'Activate'}
+                      </Button>
+                    </div>
+                  </li>
+                ))}
+                {!grades.data?.grades?.length ? (
+                  <li className="text-muted-foreground">No grades yet. Add your first grade.</li>
+                ) : null}
+              </ul>
+            )}
+          </CardContent>
+        </Card>
+
+        <Card>
+          <CardHeader className="flex-row items-center justify-between space-y-0">
+            <div>
+              <CardTitle>Subjects</CardTitle>
+              <CardDescription className="mt-1">Subjects used across questions and assessments.</CardDescription>
+            </div>
+            <Button size="sm" onClick={openCreateSubject}>
+              <Plus className="h-4 w-4" />
+              Add
+            </Button>
+          </CardHeader>
+          <CardContent>
+            {subjects.isPending ? (
+              <div className="space-y-2">
+                {Array.from({ length: 4 }).map((_, i) => (
+                  <Skeleton key={i} className="h-10 w-full" />
+                ))}
+              </div>
+            ) : (
+              <ul className="space-y-2 text-sm">
+                {(subjects.data?.subjects ?? []).map((s) => (
+                  <li key={s.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border px-3 py-2">
+                    <span>
+                      {s.sortOrder}. {s.name}{' '}
+                      <span className="text-muted-foreground">({s.code})</span>
+                    </span>
+                    <div className="flex items-center gap-2">
+                      <Badge tone={s.isActive ? 'success' : 'danger'}>{s.isActive ? 'Active' : 'Off'}</Badge>
+                      <Button size="sm" variant="outline" onClick={() => openEditSubject(s)}>
+                        <Pencil className="h-4 w-4" />
+                        Edit
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant={s.isActive ? 'destructive' : 'secondary'}
+                        onClick={() => (s.isActive ? setDeactivateSubject(s) : toggleSubject.mutate(s))}
+                      >
+                        {s.isActive ? <PowerOff className="h-4 w-4" /> : <Power className="h-4 w-4" />}
+                        {s.isActive ? 'Deactivate' : 'Activate'}
+                      </Button>
+                    </div>
+                  </li>
+                ))}
+                {!subjects.data?.subjects?.length ? (
+                  <li className="text-muted-foreground">No subjects yet. Add your first subject.</li>
+                ) : null}
+              </ul>
+            )}
+          </CardContent>
+        </Card>
+      </div>
+
       <Card>
         <CardHeader>
           <CardTitle>Authenticator (2FA)</CardTitle>
@@ -333,9 +436,6 @@ export function SettingsPage() {
         </CardHeader>
         <CardContent className="space-y-4">
           <div className="flex flex-wrap items-center gap-2">
-            <Badge tone={user?.totpEnabled ? 'success' : 'danger'}>
-              {user?.totpEnabled ? 'Enabled' : 'Disabled'}
-            </Badge>
             {!user?.totpEnabled && !totpSetup ? (
               <Button size="sm" onClick={() => setupTotp.mutate({})} disabled={setupTotp.isPending}>
                 {setupTotp.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Shield className="h-4 w-4" />}
@@ -354,6 +454,9 @@ export function SettingsPage() {
                 </Button>
               </>
             ) : null}
+            <Badge className="ml-auto" tone={user?.totpEnabled ? 'success' : 'danger'}>
+              {user?.totpEnabled ? 'Enabled' : 'Disabled'}
+            </Badge>
           </div>
 
           {totpSetup ? (
@@ -509,6 +612,15 @@ export function SettingsPage() {
         </CardContent>
       </Card>
 
+      <Card>
+        <CardHeader>
+          <CardTitle>Storage</CardTitle>
+          <CardDescription>
+            Local disk uploads are active. Set STORAGE_PROVIDER=s3 later for cloud buckets (API stub ready).
+          </CardDescription>
+        </CardHeader>
+      </Card>
+
       <Sheet open={replaceOpen} onOpenChange={setReplaceOpen}>
         <SheetContent>
           <SheetHeader>
@@ -609,118 +721,6 @@ export function SettingsPage() {
           </form>
         </SheetContent>
       </Sheet>
-
-      <div className="grid gap-6 lg:grid-cols-2">
-        <Card>
-          <CardHeader className="flex-row items-center justify-between space-y-0">
-            <div>
-              <CardTitle>Grades</CardTitle>
-              <CardDescription className="mt-1">Add and activate grade levels for your school.</CardDescription>
-            </div>
-            <Button size="sm" onClick={openCreateGrade}>
-              <Plus className="h-4 w-4" />
-              Add
-            </Button>
-          </CardHeader>
-          <CardContent>
-            {grades.isPending ? (
-              <div className="space-y-2">
-                {Array.from({ length: 4 }).map((_, i) => (
-                  <Skeleton key={i} className="h-10 w-full" />
-                ))}
-              </div>
-            ) : (
-              <ul className="space-y-2 text-sm">
-                {(grades.data?.grades ?? []).map((g) => (
-                  <li key={g.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border px-3 py-2">
-                    <span>
-                      {g.label} <span className="text-muted-foreground">(level {g.level})</span>
-                    </span>
-                    <div className="flex items-center gap-2">
-                      <Badge tone={g.isActive ? 'success' : 'danger'}>{g.isActive ? 'Active' : 'Off'}</Badge>
-                      <Button size="sm" variant="outline" onClick={() => openEditGrade(g)}>
-                        <Pencil className="h-4 w-4" />
-                        Edit
-                      </Button>
-                      <Button
-                        size="sm"
-                        variant={g.isActive ? 'destructive' : 'secondary'}
-                        onClick={() => (g.isActive ? setDeactivateGrade(g) : toggleGrade.mutate(g))}
-                      >
-                        {g.isActive ? <PowerOff className="h-4 w-4" /> : <Power className="h-4 w-4" />}
-                        {g.isActive ? 'Deactivate' : 'Activate'}
-                      </Button>
-                    </div>
-                  </li>
-                ))}
-                {!grades.data?.grades?.length ? (
-                  <li className="text-muted-foreground">No grades yet. Add your first grade.</li>
-                ) : null}
-              </ul>
-            )}
-          </CardContent>
-        </Card>
-
-        <Card>
-          <CardHeader className="flex-row items-center justify-between space-y-0">
-            <div>
-              <CardTitle>Subjects</CardTitle>
-              <CardDescription className="mt-1">Subjects used across questions and assessments.</CardDescription>
-            </div>
-            <Button size="sm" onClick={openCreateSubject}>
-              <Plus className="h-4 w-4" />
-              Add
-            </Button>
-          </CardHeader>
-          <CardContent>
-            {subjects.isPending ? (
-              <div className="space-y-2">
-                {Array.from({ length: 4 }).map((_, i) => (
-                  <Skeleton key={i} className="h-10 w-full" />
-                ))}
-              </div>
-            ) : (
-              <ul className="space-y-2 text-sm">
-                {(subjects.data?.subjects ?? []).map((s) => (
-                  <li key={s.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border px-3 py-2">
-                    <span>
-                      {s.sortOrder}. {s.name}{' '}
-                      <span className="text-muted-foreground">({s.code})</span>
-                    </span>
-                    <div className="flex items-center gap-2">
-                      <Badge tone={s.isActive ? 'success' : 'danger'}>{s.isActive ? 'Active' : 'Off'}</Badge>
-                      <Button size="sm" variant="outline" onClick={() => openEditSubject(s)}>
-                        <Pencil className="h-4 w-4" />
-                        Edit
-                      </Button>
-                      <Button
-                        size="sm"
-                        variant={s.isActive ? 'destructive' : 'secondary'}
-                        onClick={() => (s.isActive ? setDeactivateSubject(s) : toggleSubject.mutate(s))}
-                      >
-                        {s.isActive ? <PowerOff className="h-4 w-4" /> : <Power className="h-4 w-4" />}
-                        {s.isActive ? 'Deactivate' : 'Activate'}
-                      </Button>
-                    </div>
-                  </li>
-                ))}
-                {!subjects.data?.subjects?.length ? (
-                  <li className="text-muted-foreground">No subjects yet. Add your first subject.</li>
-                ) : null}
-              </ul>
-            )}
-          </CardContent>
-        </Card>
-      </div>
-
-      <Card>
-        <CardHeader>
-          <CardTitle>Storage</CardTitle>
-          <CardDescription>
-            Local disk uploads are active. Set STORAGE_PROVIDER=s3 later for cloud buckets (API stub ready).
-          </CardDescription>
-        </CardHeader>
-      </Card>
 
       <Sheet open={gradeOpen} onOpenChange={setGradeOpen}>
         <SheetContent>
