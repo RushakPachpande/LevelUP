@@ -18,27 +18,14 @@ import {
   resumeAttemptRecord,
   shuffle,
 } from '../../lib/attempt-lifecycle.js';
+import {
+  attemptToSimpleState,
+  getActiveAssessmentForStudent,
+  listActiveAssessmentsForStudent,
+  rollupAssessmentStatus,
+} from '../../lib/assessment-access.js';
 
 export const attemptsRouter = Router();
-
-async function getPublishedAssessmentForStudent(studentId: string) {
-  const student = await prisma.student.findUnique({ where: { id: studentId } });
-  if (!student) throw new AppError(401, 'Unauthorized');
-  const assessment = await prisma.assessment.findFirst({
-    where: {
-      schoolId: student.schoolId,
-      gradeId: student.gradeId,
-      status: 'published',
-    },
-    include: {
-      subjects: { include: { subject: true }, orderBy: { sortOrder: 'asc' } },
-      grade: true,
-    },
-    orderBy: { createdAt: 'desc' },
-  });
-  if (!assessment) throw new AppError(404, 'No assessment available');
-  return { student, assessment };
-}
 
 function stripCorrect(content: unknown, optionOrder?: string[]) {
   const c = (content ?? {}) as Record<string, unknown>;
@@ -54,71 +41,128 @@ function stripCorrect(content: unknown, optionOrder?: string[]) {
   };
 }
 
+type SubjectState = 'locked' | 'available' | 'in_progress' | 'paused' | 'completed' | 'exhausted';
+
+function buildSubjectStates(
+  assessment: {
+    id: string;
+    maxRestarts: number | null;
+    showScoresToStudent: boolean;
+    subjects: { subjectId: string; sortOrder: number; subject: unknown }[];
+  },
+  attempts: Array<{
+    id: string;
+    subjectId: string;
+    status: string;
+    score: number | null;
+    maxScore: number | null;
+    currentIndex: number;
+    deadlineAt: Date;
+    pausedAt: Date | null;
+    remainingMs: number | null;
+  }>,
+  restarts: Array<{ subjectId: string; restartCount: number }>,
+  timerFunction: string,
+) {
+  const restartBySubject = new Map(restarts.map((r) => [r.subjectId, r]));
+  const attemptBySubject = new Map(attempts.map((a) => [a.subjectId, a]));
+
+  return assessment.subjects.map((as) => {
+    const attempt = attemptBySubject.get(as.subjectId);
+    const restart = restartBySubject.get(as.subjectId);
+    const restartCount = restart?.restartCount ?? 0;
+    const restartsExhausted =
+      timerFunction === 'start-over' && isRestartsExhausted(restartCount, assessment.maxRestarts);
+
+    let state: SubjectState = 'locked';
+    if (attempt && (attempt.status === 'submitted' || attempt.status === 'auto_submitted')) {
+      state = 'completed';
+    } else if (restartsExhausted && !attempt) {
+      state = 'exhausted';
+    } else if (attempt && (attempt.status === 'paused' || isPaused(attempt))) {
+      state = 'paused';
+    } else if (attempt && attempt.status === 'in_progress') {
+      state = 'in_progress';
+    } else {
+      const idx = assessment.subjects.findIndex((s) => s.subjectId === as.subjectId);
+      const prev = idx > 0 ? assessment.subjects[idx - 1] : null;
+      if (!prev) state = 'available';
+      else {
+        const prevAttempt = attemptBySubject.get(prev.subjectId);
+        if (
+          prevAttempt &&
+          (prevAttempt.status === 'submitted' || prevAttempt.status === 'auto_submitted')
+        ) {
+          state = 'available';
+        }
+      }
+      if (state === 'available' && restartsExhausted) state = 'exhausted';
+    }
+
+    return {
+      subject: as.subject,
+      sortOrder: as.sortOrder,
+      state,
+      restartCount,
+      maxRestarts: assessment.maxRestarts,
+      restartsExhausted,
+      attempt: attempt
+        ? {
+            id: attempt.id,
+            status: attempt.status,
+            score: assessment.showScoresToStudent ? attempt.score : undefined,
+            maxScore: assessment.showScoresToStudent ? attempt.maxScore : undefined,
+            currentIndex: attempt.currentIndex,
+            deadlineAt: attempt.deadlineAt,
+            paused: isPaused(attempt),
+            remainingMs: isPaused(attempt) ? attempt.remainingMs : null,
+          }
+        : null,
+    };
+  });
+}
+
 attemptsRouter.get('/dashboard', requireAuth, requireStudent, async (req: AuthedRequest, res, next) => {
   try {
-    const timerFunction = getTimerFunction();
-    const { student, assessment } = await getPublishedAssessmentForStudent(req.auth!.sub);
-    const attempts = await prisma.subjectAttempt.findMany({
-      where: { studentId: student.id, assessmentId: assessment.id },
-      include: { subject: true },
-    });
-    const restarts = await prisma.subjectAttemptRestart.findMany({
-      where: { studentId: student.id, assessmentId: assessment.id },
-    });
-    const restartBySubject = new Map(restarts.map((r) => [r.subjectId, r]));
-    const attemptBySubject = new Map(attempts.map((a) => [a.subjectId, a]));
-    const subjects = assessment.subjects.map((as) => {
-      const attempt = attemptBySubject.get(as.subjectId);
-      const restart = restartBySubject.get(as.subjectId);
-      const restartCount = restart?.restartCount ?? 0;
-      const restartsExhausted =
-        timerFunction === 'start-over' && isRestartsExhausted(restartCount, assessment.maxRestarts);
+    const { student, assessments } = await listActiveAssessmentsForStudent(req.auth!.sub);
+    const assessmentIds = assessments.map((a) => a.id);
 
-      let state: 'locked' | 'available' | 'in_progress' | 'paused' | 'completed' | 'exhausted' =
-        'locked';
-      if (attempt && (attempt.status === 'submitted' || attempt.status === 'auto_submitted')) {
-        state = 'completed';
-      } else if (restartsExhausted && !attempt) {
-        state = 'exhausted';
-      } else if (attempt && (attempt.status === 'paused' || isPaused(attempt))) {
-        state = 'paused';
-      } else if (attempt && attempt.status === 'in_progress') {
-        state = 'in_progress';
-      } else {
-        const idx = assessment.subjects.findIndex((s) => s.subjectId === as.subjectId);
-        const prev = idx > 0 ? assessment.subjects[idx - 1] : null;
-        if (!prev) state = 'available';
-        else {
-          const prevAttempt = attemptBySubject.get(prev.subjectId);
-          if (prevAttempt && (prevAttempt.status === 'submitted' || prevAttempt.status === 'auto_submitted')) {
-            state = 'available';
-          }
-        }
-        if (state === 'available' && restartsExhausted) state = 'exhausted';
-      }
+    const attempts =
+      assessmentIds.length === 0
+        ? []
+        : await prisma.subjectAttempt.findMany({
+            where: { studentId: student.id, assessmentId: { in: assessmentIds } },
+          });
+
+    const attemptsByAssessment = new Map<string, typeof attempts>();
+    for (const a of attempts) {
+      const list = attemptsByAssessment.get(a.assessmentId) ?? [];
+      list.push(a);
+      attemptsByAssessment.set(a.assessmentId, list);
+    }
+
+    const summaries = assessments.map((assessment) => {
+      const assAttempts = attemptsByAssessment.get(assessment.id) ?? [];
+      const bySubject = new Map(assAttempts.map((a) => [a.subjectId, a]));
+      const subjectStates = assessment.subjects.map((as) =>
+        attemptToSimpleState(bySubject.get(as.subjectId)),
+      );
+      const completedSubjectCount = subjectStates.filter((s) => s === 'completed').length;
+
       return {
-        subject: as.subject,
-        sortOrder: as.sortOrder,
-        state,
-        restartCount,
-        maxRestarts: assessment.maxRestarts,
-        restartsExhausted,
-        attempt: attempt
-          ? {
-              id: attempt.id,
-              status: attempt.status,
-              score: assessment.showScoresToStudent ? attempt.score : undefined,
-              maxScore: assessment.showScoresToStudent ? attempt.maxScore : undefined,
-              currentIndex: attempt.currentIndex,
-              deadlineAt: attempt.deadlineAt,
-              paused: isPaused(attempt),
-              remainingMs: isPaused(attempt) ? attempt.remainingMs : null,
-            }
-          : null,
+        id: assessment.id,
+        name: assessment.name,
+        instructions: assessment.instructions,
+        timerMinutes: assessment.timerMinutes,
+        startsAt: assessment.startsAt,
+        endsAt: assessment.endsAt,
+        grade: assessment.grade,
+        subjectCount: assessment.subjects.length,
+        completedSubjectCount,
+        status: rollupAssessmentStatus(subjectStates),
       };
     });
 
-    const allDone = subjects.every((s) => s.state === 'completed');
     res.json({
       student: {
         id: student.id,
@@ -126,22 +170,7 @@ attemptsRouter.get('/dashboard', requireAuth, requireStudent, async (req: Authed
         registrationId: student.registrationId,
         status: student.status,
       },
-      assessment: {
-        id: assessment.id,
-        name: assessment.name,
-        grade: assessment.grade,
-        instructions: assessment.instructions,
-        timerMinutes: assessment.timerMinutes,
-        warningMinutes: assessment.warningMinutes,
-        showScoresToStudent: assessment.showScoresToStudent,
-        questionsPerSubject: assessment.questionsPerSubject,
-        maxRestarts: assessment.maxRestarts,
-      },
-      timerFunction,
-      heartbeatIntervalMs: env.HEARTBEAT_INTERVAL_MS,
-      heartbeatTimeoutMs: env.HEARTBEAT_TIMEOUT_MS,
-      subjects,
-      completed: allDone,
+      assessments: summaries,
       serverNow: new Date().toISOString(),
     });
   } catch (err) {
@@ -149,14 +178,76 @@ attemptsRouter.get('/dashboard', requireAuth, requireStudent, async (req: Authed
   }
 });
 
+attemptsRouter.get(
+  '/dashboard/:assessmentId',
+  requireAuth,
+  requireStudent,
+  async (req: AuthedRequest, res, next) => {
+    try {
+      const timerFunction = getTimerFunction();
+      const { student, assessment } = await getActiveAssessmentForStudent(
+        req.auth!.sub,
+        req.params.assessmentId,
+      );
+      const attempts = await prisma.subjectAttempt.findMany({
+        where: { studentId: student.id, assessmentId: assessment.id },
+        include: { subject: true },
+      });
+      const restarts = await prisma.subjectAttemptRestart.findMany({
+        where: { studentId: student.id, assessmentId: assessment.id },
+      });
+      const subjects = buildSubjectStates(assessment, attempts, restarts, timerFunction);
+      const allDone = subjects.length > 0 && subjects.every((s) => s.state === 'completed');
+
+      res.json({
+        student: {
+          id: student.id,
+          name: student.name,
+          registrationId: student.registrationId,
+          status: student.status,
+        },
+        assessment: {
+          id: assessment.id,
+          name: assessment.name,
+          grade: assessment.grade,
+          instructions: assessment.instructions,
+          timerMinutes: assessment.timerMinutes,
+          warningMinutes: assessment.warningMinutes,
+          showScoresToStudent: assessment.showScoresToStudent,
+          questionsPerSubject: assessment.questionsPerSubject,
+          maxRestarts: assessment.maxRestarts,
+          startsAt: assessment.startsAt,
+          endsAt: assessment.endsAt,
+        },
+        timerFunction,
+        heartbeatIntervalMs: env.HEARTBEAT_INTERVAL_MS,
+        heartbeatTimeoutMs: env.HEARTBEAT_TIMEOUT_MS,
+        subjects,
+        completed: allDone,
+        serverNow: new Date().toISOString(),
+      });
+    } catch (err) {
+      next(err);
+    }
+  },
+);
+
 attemptsRouter.post(
   '/start',
   requireAuth,
   requireStudent,
-  validateBody(z.object({ subjectId: z.string().uuid() })),
+  validateBody(
+    z.object({
+      assessmentId: z.string().uuid(),
+      subjectId: z.string().uuid(),
+    }),
+  ),
   async (req: AuthedRequest, res, next) => {
     try {
-      const { student, assessment } = await getPublishedAssessmentForStudent(req.auth!.sub);
+      const { student, assessment } = await getActiveAssessmentForStudent(
+        req.auth!.sub,
+        req.body.assessmentId,
+      );
       const subjectLink = assessment.subjects.find((s) => s.subjectId === req.body.subjectId);
       if (!subjectLink) throw new AppError(400, 'Invalid subject');
 
@@ -245,14 +336,6 @@ attemptsRouter.post(
         }
       }
 
-      const now = new Date();
-      if (assessment.startsAt && assessment.startsAt > now) {
-        throw new AppError(403, 'The assessment has not started yet.', 'ASSESSMENT_NOT_STARTED');
-      }
-      if (assessment.endsAt && assessment.endsAt < now) {
-        throw new AppError(403, 'The assessment window has ended.', 'ASSESSMENT_ENDED');
-      }
-
       const idx = assessment.subjects.findIndex((s) => s.subjectId === req.body.subjectId);
       if (idx > 0) {
         const prev = assessment.subjects[idx - 1];
@@ -265,7 +348,10 @@ attemptsRouter.post(
             },
           },
         });
-        if (!prevAttempt || (prevAttempt.status !== 'submitted' && prevAttempt.status !== 'auto_submitted')) {
+        if (
+          !prevAttempt ||
+          (prevAttempt.status !== 'submitted' && prevAttempt.status !== 'auto_submitted')
+        ) {
           throw new AppError(400, 'Previous subject not completed');
         }
       }
@@ -282,7 +368,9 @@ attemptsRouter.post(
           status: 'active',
         },
       });
-      if (questions.length === 0) throw new AppError(400, 'No questions available for this grade and subject');
+      if (questions.length === 0) {
+        throw new AppError(400, 'No questions available for this grade and subject');
+      }
       if (assessment.shuffleQuestions) questions = shuffle(questions);
       questions = questions.slice(0, assessment.questionsPerSubject);
       const questionOrder = questions.map((q) => q.id);
@@ -354,7 +442,12 @@ attemptsRouter.get('/:attemptId/current', requireAuth, requireStudent, async (re
     if (pausedLike && timerFunction === 'pause-timer') {
       const resumed = await resumeAttemptRecord(attempt.id, { reshuffle: true });
       if (!resumed) {
-        return res.json({ expired: true, submitted: true, autoSubmitted: true });
+        return res.json({
+          expired: true,
+          submitted: true,
+          autoSubmitted: true,
+          attempt: { assessmentId: attempt.assessmentId },
+        });
       }
       attempt = await prisma.subjectAttempt.findFirst({
         where: { id: resumed.id },
@@ -364,7 +457,12 @@ attemptsRouter.get('/:attemptId/current', requireAuth, requireStudent, async (re
     } else if (pausedLike && timerFunction === 'none') {
       const resumed = await resumeAttemptRecord(attempt.id, { reshuffle: false });
       if (!resumed) {
-        return res.json({ expired: true, submitted: true, autoSubmitted: true });
+        return res.json({
+          expired: true,
+          submitted: true,
+          autoSubmitted: true,
+          attempt: { assessmentId: attempt.assessmentId },
+        });
       }
       attempt = await prisma.subjectAttempt.findFirst({
         where: { id: resumed.id },
@@ -378,7 +476,12 @@ attemptsRouter.get('/:attemptId/current', requireAuth, requireStudent, async (re
       isTimeExpired(attempt)
     ) {
       await finalizeAttempt(attempt.id, true);
-      return res.json({ expired: true, submitted: true, autoSubmitted: true });
+      return res.json({
+        expired: true,
+        submitted: true,
+        autoSubmitted: true,
+        attempt: { assessmentId: attempt.assessmentId },
+      });
     }
 
     if (attempt.status !== 'in_progress') {
@@ -388,12 +491,13 @@ attemptsRouter.get('/:attemptId/current', requireAuth, requireStudent, async (re
         score: attempt.assessment.showScoresToStudent ? attempt.score : undefined,
         maxScore: attempt.assessment.showScoresToStudent ? attempt.maxScore : undefined,
         autoSubmitted: attempt.autoSubmitted,
+        attempt: { assessmentId: attempt.assessmentId },
       });
     }
 
     const questionId = attempt.questionOrder[attempt.currentIndex];
     if (!questionId) {
-      return res.json({ completed: true });
+      return res.json({ completed: true, attempt: { assessmentId: attempt.assessmentId } });
     }
     const question = await prisma.question.findUnique({ where: { id: questionId } });
     if (!question) throw new AppError(500, 'Question missing');
@@ -406,6 +510,7 @@ attemptsRouter.get('/:attemptId/current', requireAuth, requireStudent, async (re
     res.json({
       attempt: {
         id: attempt.id,
+        assessmentId: attempt.assessmentId,
         subject: attempt.subject,
         status: attempt.status,
         currentIndex: attempt.currentIndex,

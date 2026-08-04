@@ -25,6 +25,7 @@ import {
   setRefreshCookie,
   setTrustedDeviceCookie,
 } from '../../lib/auth-sessions.js';
+import { listActiveAssessmentsForStudent } from '../../lib/assessment-access.js';
 
 const studentLoginSchema = z.object({
   registrationId: z.string().min(1),
@@ -55,32 +56,16 @@ authRouter.post('/student/login', validateBody(studentLoginSchema), async (req, 
       throw new AppError(401, 'Invalid credentials');
     }
 
-    const assessment = await prisma.assessment.findFirst({
-      where: {
-        schoolId: student.schoolId,
-        gradeId: student.gradeId,
-        status: 'published',
-      },
-      orderBy: { createdAt: 'desc' },
-    });
-
-    if (!assessment) {
-      throw new AppError(403, 'No assessment is available for your grade yet.', 'NO_ASSESSMENT');
+    const { assessments } = await listActiveAssessmentsForStudent(student.id);
+    if (assessments.length === 0) {
+      throw new AppError(
+        403,
+        'No assessment is available for your grade right now.',
+        'NO_ASSESSMENT',
+      );
     }
 
     const now = new Date();
-    if (assessment.startsAt && assessment.startsAt > now) {
-      throw new AppError(403, 'The assessment has not started yet.', 'ASSESSMENT_NOT_STARTED');
-    }
-    if (assessment.endsAt && assessment.endsAt < now) {
-      const priorAttempts = await prisma.subjectAttempt.count({
-        where: { studentId: student.id, assessmentId: assessment.id },
-      });
-      if (priorAttempts === 0) {
-        throw new AppError(403, 'The assessment window has ended.', 'ASSESSMENT_ENDED');
-      }
-    }
-
     const hasActiveSession =
       student.sessionVersion > 0 &&
       student.lastLoginAt &&

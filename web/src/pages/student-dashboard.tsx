@@ -1,19 +1,8 @@
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Navigate, useNavigate } from 'react-router-dom';
-// import { Link } from 'react-router-dom'; // used by completion screen CTA below
-import {
-  // ArrowRight, // used by completion screen CTA below
-  BookOpenCheck,
-  CheckCircle2,
-  Clock,
-  Loader2,
-  Lock,
-  LogOut,
-  Play,
-} from 'lucide-react';
-import { toast } from 'sonner';
-import { api, ApiError } from '@/lib/api';
+import { ArrowRight, CalendarClock, Clock, LogOut } from 'lucide-react';
+import { api } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import { progressStatusLabel, progressStatusTone } from '@/lib/labels';
 import { Avatar } from '@/components/ui/avatar';
@@ -24,64 +13,52 @@ import { NotificationBell } from '@/components/notification-bell';
 import { ThemeToggle } from '@/components/theme-toggle';
 import { ConfirmDialog } from '@/components/confirm-dialog';
 import { RetryBlock } from '@/components/admin/data-table';
-import { cn } from '@/lib/utils';
 
-type Dashboard = {
-  student: { id: string; name: string; registrationId: string; status: string };
-  assessment: {
-    id: string;
-    name: string;
-    instructions?: string;
-    showScoresToStudent: boolean;
-    timerMinutes: number;
-    maxRestarts?: number | null;
-    grade: { label: string };
-  };
-  timerFunction?: string;
-  subjects: {
-    subject: { id: string; name: string };
-    state: 'locked' | 'available' | 'in_progress' | 'paused' | 'completed' | 'exhausted';
-    restartCount?: number;
-    maxRestarts?: number | null;
-    restartsExhausted?: boolean;
-    attempt: { id: string; score?: number; maxScore?: number } | null;
-  }[];
-  completed: boolean;
+type AssessmentSummary = {
+  id: string;
+  name: string;
+  instructions?: string | null;
+  timerMinutes: number;
+  startsAt: string | null;
+  endsAt: string | null;
+  grade: { label: string };
+  subjectCount: number;
+  completedSubjectCount: number;
+  status: 'available' | 'in_progress' | 'paused' | 'completed';
 };
+
+type DashboardList = {
+  student: { id: string; name: string; registrationId: string; status: string };
+  assessments: AssessmentSummary[];
+  serverNow: string;
+};
+
+function formatWindow(startsAt: string | null, endsAt: string | null): string | null {
+  if (!startsAt && !endsAt) return null;
+  const fmt = (iso: string) =>
+    new Date(iso).toLocaleString(undefined, {
+      dateStyle: 'medium',
+      timeStyle: 'short',
+    });
+  if (startsAt && endsAt) return `${fmt(startsAt)} – ${fmt(endsAt)}`;
+  if (endsAt) return `Open until ${fmt(endsAt)}`;
+  return `Opens ${fmt(startsAt!)}`;
+}
 
 export function StudentDashboardPage() {
   const { token, user, logout } = useAuth();
   const nav = useNavigate();
   const [logoutOpen, setLogoutOpen] = useState(false);
   const [loggingOut, setLoggingOut] = useState(false);
-  const [startingId, setStartingId] = useState<string | null>(null);
 
   const { data, isLoading, error, refetch } = useQuery({
     queryKey: ['student-dashboard', user?.id],
-    queryFn: () => api<Dashboard>('/api/attempts/dashboard', { token }),
+    queryFn: () => api<DashboardList>('/api/attempts/dashboard', { token }),
     enabled: !!token && !!user?.id && user.role === 'student',
     placeholderData: undefined,
   });
 
   if (!user || user.role !== 'student') return <Navigate to="/login" replace />;
-
-  async function startOrResume(subjectId: string, _attemptId?: string) {
-    setStartingId(subjectId);
-    try {
-      // Always hit /start so server can resume / void / create per TIMER_FUNCTION
-      const res = await api<{ attemptId: string }>('/api/attempts/start', {
-        method: 'POST',
-        token,
-        body: JSON.stringify({ subjectId }),
-      });
-      nav(`/student/assessment/${res.attemptId}`);
-    } catch (err) {
-      toast.error(err instanceof ApiError ? err.message : 'Could not start subject');
-      void refetch();
-    } finally {
-      setStartingId(null);
-    }
-  }
 
   return (
     <div className="relative min-h-svh overflow-x-hidden">
@@ -123,7 +100,7 @@ export function StudentDashboardPage() {
           open={logoutOpen}
           onOpenChange={setLogoutOpen}
           title="Log out?"
-          description="You can sign back in with your Registration ID to resume if the assessment is still open."
+          description="You can sign back in with your Registration ID to resume if an assessment is still open."
           confirmLabel="Log out"
           variant="destructive"
           loading={loggingOut}
@@ -140,11 +117,11 @@ export function StudentDashboardPage() {
 
         {isLoading ? (
           <div className="space-y-6">
-            <Skeleton className="h-40 w-full rounded-xl" />
+            <Skeleton className="h-24 w-full rounded-xl" />
             <div className="overflow-hidden rounded-xl border border-border">
-              <Skeleton className="h-14 w-full rounded-none border-b border-border" />
-              <Skeleton className="h-14 w-full rounded-none border-b border-border" />
-              <Skeleton className="h-14 w-full rounded-none" />
+              <Skeleton className="h-16 w-full rounded-none border-b border-border" />
+              <Skeleton className="h-16 w-full rounded-none border-b border-border" />
+              <Skeleton className="h-16 w-full rounded-none" />
             </div>
           </div>
         ) : null}
@@ -158,143 +135,65 @@ export function StudentDashboardPage() {
 
         {data ? (
           <div className="space-y-8">
-            <section className="overflow-hidden rounded-2xl border border-border bg-card shadow-sm">
-              <div className="border-b border-border bg-gradient-to-br from-secondary/80 to-card px-5 py-6 sm:px-8 sm:py-8">
-                <div className="flex flex-wrap items-start justify-between gap-4">
-                  <div className="max-w-2xl space-y-2">
-                    <p className="text-xs font-semibold uppercase tracking-wide text-primary">
-                      {data.assessment.grade.label} assessment
-                    </p>
-                    <h1 className="font-display text-3xl font-semibold tracking-tight text-foreground sm:text-4xl">
-                      {data.assessment.name}
-                    </h1>
-                    {data.assessment.instructions ? (
-                      <p className="text-sm leading-relaxed text-muted-foreground sm:text-base">
-                        {data.assessment.instructions}
-                      </p>
-                    ) : null}
-                  </div>
-                  <div className="flex flex-col items-end gap-2">
-                    <span className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-card px-3 py-1.5 text-sm text-muted-foreground">
-                      <Clock className="h-4 w-4 text-primary" />
-                      {data.assessment.timerMinutes} min / subject
-                    </span>
-                    {data.completed ? <Badge tone="success">Assessment complete</Badge> : null}
-                  </div>
-                </div>
-                {/* Hidden for now — restore when completion screen should be reachable from dashboard
-                {data.completed ? (
-                  <div className="mt-5">
-                    <Button asChild>
-                      <Link to="/student/complete">
-                        <CheckCircle2 className="h-4 w-4" />
-                        View completion screen
-                        <ArrowRight className="h-4 w-4" />
-                      </Link>
-                    </Button>
-                  </div>
-                ) : null}
-                */}
-              </div>
+            <section className="space-y-2">
+              <h1 className="font-display text-3xl font-semibold tracking-tight text-foreground sm:text-4xl">
+                Your assessments
+              </h1>
+              <p className="text-sm text-muted-foreground sm:text-base">
+                Choose an assessment to view its subject rounds and continue where you left off.
+              </p>
             </section>
 
-            <section className="space-y-3">
-              <div className="flex items-end justify-between gap-3">
-                <div>
-                  <h2 className="font-display text-xl font-semibold">Subject rounds</h2>
-                  <p className="text-sm text-muted-foreground">
-                    Complete each subject in order. Locked rounds unlock after the previous one.
-                  </p>
-                </div>
+            {data.assessments.length === 0 ? (
+              <div className="rounded-xl border border-border bg-card px-5 py-10 text-center">
+                <p className="font-medium text-foreground">No assessments available right now.</p>
+                <p className="mt-1 text-sm text-muted-foreground">
+                  Check back when your school opens an assessment for your grade.
+                </p>
               </div>
-
+            ) : (
               <div className="overflow-hidden rounded-xl border border-border bg-card">
                 <ul className="divide-y divide-border">
-                  {data.subjects.map((s, index) => {
-                    const actionable =
-                      s.state === 'available' || s.state === 'in_progress' || s.state === 'paused';
-                    const busy = startingId === s.subject.id;
-                    const statusHint =
-                      s.state === 'locked'
-                        ? 'Complete the previous subject first'
-                        : s.state === 'exhausted'
-                          ? 'No restart attempts remaining'
-                          : s.state === 'completed'
-                            ? 'Finished'
-                            : s.state === 'paused'
-                              ? 'Timer paused — resume to continue'
-                              : s.state === 'in_progress'
-                                ? 'Continue where you left off'
-                                : 'Ready to start';
+                  {data.assessments.map((a) => {
+                    const windowLabel = formatWindow(a.startsAt, a.endsAt);
                     return (
-                      <li
-                        key={s.subject.id}
-                        className={cn(
-                          'flex flex-col gap-3 px-4 py-3 sm:flex-row sm:items-center sm:gap-4 sm:px-5',
-                          (s.state === 'locked' || s.state === 'exhausted') && 'opacity-75',
-                        )}
-                      >
-                        <div className="flex min-w-0 flex-1 items-start gap-3 sm:items-center">
-                          <span className="mt-0.5 w-16 shrink-0 text-xs font-medium text-muted-foreground sm:mt-0">
-                            Round {index + 1}
-                          </span>
-                          <div className="min-w-0 flex-1 space-y-0.5">
-                            <p className="truncate font-medium text-foreground">{s.subject.name}</p>
-                            <p className="flex items-center gap-1.5 text-sm text-muted-foreground">
-                              {s.state === 'locked' || s.state === 'exhausted' ? (
-                                <Lock className="h-3.5 w-3.5 shrink-0" />
-                              ) : s.state === 'completed' ? (
-                                <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
-                              ) : s.state === 'in_progress' || s.state === 'paused' ? (
-                                <BookOpenCheck className="h-3.5 w-3.5 shrink-0" />
-                              ) : (
-                                <Play className="h-3.5 w-3.5 shrink-0" />
-                              )}
-                              <span className="truncate">{statusHint}</span>
-                            </p>
-                            {typeof s.restartCount === 'number' &&
-                            data.timerFunction === 'start-over' &&
-                            s.restartCount > 0 ? (
-                              <p className="text-xs text-muted-foreground">
-                                Restarts used: {s.restartCount}
-                                {s.maxRestarts == null ? ' (unlimited)' : ` / ${s.maxRestarts}`}
-                              </p>
-                            ) : null}
-                          </div>
-                        </div>
-                        <div className="flex shrink-0 flex-wrap items-center gap-3 sm:justify-end">
-                          {data.assessment.showScoresToStudent && s.attempt?.score != null ? (
-                            <p className="text-sm text-muted-foreground">
-                              Score:{' '}
-                              <span className="font-medium text-foreground">
-                                {s.attempt.score}/{s.attempt.maxScore}
+                      <li key={a.id}>
+                        <button
+                          type="button"
+                          onClick={() => nav(`/student/assessments/${a.id}`)}
+                          className="flex w-full flex-col gap-3 px-4 py-4 text-left transition-colors hover:bg-secondary/40 sm:flex-row sm:items-center sm:gap-4 sm:px-5"
+                        >
+                          <div className="min-w-0 flex-1 space-y-1">
+                            <p className="truncate font-medium text-foreground">{a.name}</p>
+                            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-muted-foreground">
+                              <span className="inline-flex items-center gap-1.5">
+                                <Clock className="h-3.5 w-3.5 shrink-0 text-primary" />
+                                {a.timerMinutes} min / subject
                               </span>
-                            </p>
-                          ) : null}
-                          <Badge tone={progressStatusTone(s.state)}>{progressStatusLabel(s.state)}</Badge>
-                          {actionable ? (
-                            <Button
-                              size="sm"
-                              disabled={busy}
-                              onClick={() => startOrResume(s.subject.id, s.attempt?.id)}
-                            >
-                              {busy ? (
-                                <Loader2 className="h-4 w-4 animate-spin" />
-                              ) : s.state === 'in_progress' || s.state === 'paused' ? (
-                                <BookOpenCheck className="h-4 w-4" />
-                              ) : (
-                                <Play className="h-4 w-4" />
-                              )}
-                              {s.state === 'in_progress' || s.state === 'paused' ? 'Resume' : 'Start'}
-                            </Button>
-                          ) : null}
-                        </div>
+                              <span>
+                                {a.completedSubjectCount}/{a.subjectCount} subjects
+                              </span>
+                              {windowLabel ? (
+                                <span className="inline-flex items-center gap-1.5">
+                                  <CalendarClock className="h-3.5 w-3.5 shrink-0" />
+                                  {windowLabel}
+                                </span>
+                              ) : null}
+                            </div>
+                          </div>
+                          <div className="flex shrink-0 items-center gap-3">
+                            <Badge tone={progressStatusTone(a.status)}>
+                              {progressStatusLabel(a.status)}
+                            </Badge>
+                            <ArrowRight className="h-4 w-4 text-muted-foreground" />
+                          </div>
+                        </button>
                       </li>
                     );
                   })}
                 </ul>
               </div>
-            </section>
+            )}
           </div>
         ) : null}
       </main>

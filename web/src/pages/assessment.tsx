@@ -20,6 +20,7 @@ type CurrentPayload = {
   heartbeatTimeoutMs?: number;
   attempt?: {
     id: string;
+    assessmentId?: string;
     status?: string;
     currentIndex: number;
     total: number;
@@ -133,9 +134,25 @@ export function AssessmentPage() {
     }
   }, [data?.question?.id, data?.serverNow, data?.attempt?.tabSwitchCount]);
 
-  const leaveOnServerExpiry = () => {
+  const assessmentReturnPath = (assessmentId?: string) =>
+    assessmentId ? `/student/assessments/${assessmentId}` : '/student';
+
+  const subjectCompletePath = (assessmentId?: string) =>
+    assessmentId
+      ? `/student/subject-complete?assessmentId=${encodeURIComponent(assessmentId)}`
+      : '/student/subject-complete';
+
+  const invalidateStudentQueries = (assessmentId?: string) => {
     void qc.invalidateQueries({ queryKey: ['student-dashboard', user?.id] });
-    nav('/student/subject-complete');
+    if (assessmentId) {
+      void qc.invalidateQueries({ queryKey: ['student-assessment', user?.id, assessmentId] });
+    }
+  };
+
+  const leaveOnServerExpiry = () => {
+    const assessmentId = data?.attempt?.assessmentId;
+    invalidateStudentQueries(assessmentId);
+    nav(subjectCompletePath(assessmentId));
   };
 
   // Display-only countdown. Expiry navigation is server-driven (heartbeat /current).
@@ -218,12 +235,14 @@ export function AssessmentPage() {
                 if (cur?.attempt && !cur.expired && !cur.completed) {
                   return;
                 }
-                void qc.invalidateQueries({ queryKey: ['student-dashboard', user?.id] });
-                nav('/student');
+                const aid = cur?.attempt?.assessmentId ?? data?.attempt?.assessmentId;
+                invalidateStudentQueries(aid);
+                nav(assessmentReturnPath(aid));
               })
               .catch(() => {
-                void qc.invalidateQueries({ queryKey: ['student-dashboard', user?.id] });
-                nav('/student');
+                const aid = data?.attempt?.assessmentId;
+                invalidateStudentQueries(aid);
+                nav(assessmentReturnPath(aid));
               });
             return;
           }
@@ -332,8 +351,9 @@ export function AssessmentPage() {
     },
     onSuccess: async (res) => {
       if (res.expired || res.subjectComplete) {
-        await qc.invalidateQueries({ queryKey: ['student-dashboard', user?.id] });
-        nav('/student/subject-complete');
+        const assessmentId = data?.attempt?.assessmentId;
+        invalidateStudentQueries(assessmentId);
+        nav(subjectCompletePath(assessmentId));
         return;
       }
       refetch();
@@ -352,7 +372,17 @@ export function AssessmentPage() {
 
   if (!user || user.role !== 'student') return <Navigate to="/login" replace />;
   if (data?.expired || data?.completed) {
-    return <Navigate to="/student/subject-complete" replace />;
+    const aid = data?.attempt?.assessmentId;
+    return (
+      <Navigate
+        to={
+          aid
+            ? `/student/subject-complete?assessmentId=${encodeURIComponent(aid)}`
+            : '/student/subject-complete'
+        }
+        replace
+      />
+    );
   }
 
   const q = data?.question;

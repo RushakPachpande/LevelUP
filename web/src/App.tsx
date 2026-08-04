@@ -7,6 +7,7 @@ import { ThemeProvider } from '@/lib/theme';
 import { StudentLoginPage } from '@/pages/student-login';
 import { AdminLoginPage } from '@/pages/admin-login';
 import { StudentDashboardPage } from '@/pages/student-dashboard';
+import { StudentAssessmentDetailPage } from '@/pages/student-assessment-detail';
 import { AssessmentPage } from '@/pages/assessment';
 import { AssessmentCompletePage, SubjectCompletePage } from '@/pages/complete';
 import { AdminLayout } from '@/pages/admin/layout';
@@ -29,6 +30,10 @@ export default function App() {
               <Route path="/" element={<Navigate to="/login" replace />} />
               <Route path="/login" element={<StudentLoginPage />} />
               <Route path="/student" element={<StudentDashboardPage />} />
+              <Route
+                path="/student/assessments/:assessmentId"
+                element={<StudentAssessmentDetailPage />}
+              />
               <Route path="/student/assessment/:attemptId" element={<AssessmentPage />} />
               <Route path="/student/subject-complete" element={<SubjectCompletePage />} />
               <Route path="/student/complete" element={<AssessmentCompletePage />} />
