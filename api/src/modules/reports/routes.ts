@@ -11,7 +11,6 @@ import {
   getFilters,
   getStudentReport,
   listReports,
-  resetStudentSubjectRestarts,
   type ReportListType,
 } from './service.js';
 
@@ -50,7 +49,6 @@ reportsRouter.post(
           where: { attempt: { schoolId } },
         });
         const attempts = await tx.subjectAttempt.deleteMany({ where: { schoolId } });
-        const restarts = await tx.subjectAttemptRestart.deleteMany({ where: { schoolId } });
         const students = await tx.student.updateMany({
           where: { schoolId, status: { not: 'not_started' } },
           data: { status: 'not_started' },
@@ -58,7 +56,6 @@ reportsRouter.post(
         return {
           responses: responses.count,
           attempts: attempts.count,
-          restarts: restarts.count,
           studentsReset: students.count,
         };
       });
@@ -78,7 +75,7 @@ reportsRouter.get('/dashboard', async (req: AuthedRequest, res, next) => {
       prisma.question.count({ where: { schoolId } }),
       prisma.assessment.count({ where: { schoolId } }),
       prisma.subjectAttempt.count({
-        where: { schoolId, status: { in: ['in_progress', 'paused'] } },
+        where: { schoolId, status: 'in_progress' },
       }),
       prisma.subjectAttempt.findMany({
         where: { schoolId, status: { in: ['submitted', 'auto_submitted'] } },
@@ -168,24 +165,6 @@ reportsRouter.get('/student/:studentId', async (req: AuthedRequest, res, next) =
     next(err);
   }
 });
-
-reportsRouter.post(
-  '/students/:studentId/subjects/:subjectId/reset-restarts',
-  validateBody(z.object({ assessmentId: z.string().uuid() })),
-  async (req: AuthedRequest, res, next) => {
-    try {
-      const result = await resetStudentSubjectRestarts(
-        req.auth!.schoolId!,
-        req.params.studentId,
-        req.params.subjectId,
-        req.body.assessmentId,
-      );
-      res.json({ ok: true, ...result });
-    } catch (err) {
-      next(err);
-    }
-  },
-);
 
 reportsRouter.get('/export', async (req: AuthedRequest, res, next) => {
   try {

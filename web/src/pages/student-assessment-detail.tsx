@@ -33,16 +33,11 @@ type AssessmentDetail = {
     instructions?: string;
     showScoresToStudent: boolean;
     timerMinutes: number;
-    maxRestarts?: number | null;
     grade: { label: string };
   };
-  timerFunction?: string;
   subjects: {
     subject: { id: string; name: string };
-    state: 'locked' | 'available' | 'in_progress' | 'paused' | 'completed' | 'exhausted';
-    restartCount?: number;
-    maxRestarts?: number | null;
-    restartsExhausted?: boolean;
+    state: 'locked' | 'available' | 'in_progress' | 'completed';
     attempt: { id: string; score?: number; maxScore?: number } | null;
   }[];
   completed: boolean;
@@ -68,7 +63,7 @@ export function StudentAssessmentDetailPage() {
   if (!user || user.role !== 'student') return <Navigate to="/login" replace />;
   if (!assessmentId) return <Navigate to="/student" replace />;
 
-  async function startOrResume(subjectId: string) {
+  async function startSubject(subjectId: string) {
     setStartingId(subjectId);
     try {
       const res = await api<{ attemptId: string }>('/api/attempts/start', {
@@ -127,7 +122,7 @@ export function StudentAssessmentDetailPage() {
           open={logoutOpen}
           onOpenChange={setLogoutOpen}
           title="Log out?"
-          description="You can sign back in with your Registration ID to resume if the assessment is still open."
+          description="You can sign back in with your Registration ID. Incomplete subject attempts are discarded if you leave before submitting."
           confirmLabel="Log out"
           variant="destructive"
           loading={loggingOut}
@@ -211,27 +206,22 @@ export function StudentAssessmentDetailPage() {
               <div className="overflow-hidden rounded-xl border border-border bg-card">
                 <ul className="divide-y divide-border">
                   {data.subjects.map((s, index) => {
-                    const actionable =
-                      s.state === 'available' || s.state === 'in_progress' || s.state === 'paused';
+                    const actionable = s.state === 'available' || s.state === 'in_progress';
                     const busy = startingId === s.subject.id;
                     const statusHint =
                       s.state === 'locked'
                         ? 'Complete the previous subject first'
-                        : s.state === 'exhausted'
-                          ? 'No restart attempts remaining'
-                          : s.state === 'completed'
-                            ? 'Finished'
-                            : s.state === 'paused'
-                              ? 'Timer paused — resume to continue'
-                              : s.state === 'in_progress'
-                                ? 'Continue where you left off'
-                                : 'Ready to start';
+                        : s.state === 'completed'
+                          ? 'Finished'
+                          : s.state === 'in_progress'
+                            ? 'Left early — Start again for a fresh attempt'
+                            : 'Ready to start';
                     return (
                       <li
                         key={s.subject.id}
                         className={cn(
                           'flex flex-col gap-3 px-4 py-3 sm:flex-row sm:items-center sm:gap-4 sm:px-5',
-                          (s.state === 'locked' || s.state === 'exhausted') && 'opacity-75',
+                          s.state === 'locked' && 'opacity-75',
                         )}
                       >
                         <div className="flex min-w-0 flex-1 items-start gap-3 sm:items-center">
@@ -241,25 +231,17 @@ export function StudentAssessmentDetailPage() {
                           <div className="min-w-0 flex-1 space-y-0.5">
                             <p className="truncate font-medium text-foreground">{s.subject.name}</p>
                             <p className="flex items-center gap-1.5 text-sm text-muted-foreground">
-                              {s.state === 'locked' || s.state === 'exhausted' ? (
+                              {s.state === 'locked' ? (
                                 <Lock className="h-3.5 w-3.5 shrink-0" />
                               ) : s.state === 'completed' ? (
                                 <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
-                              ) : s.state === 'in_progress' || s.state === 'paused' ? (
+                              ) : s.state === 'in_progress' ? (
                                 <BookOpenCheck className="h-3.5 w-3.5 shrink-0" />
                               ) : (
                                 <Play className="h-3.5 w-3.5 shrink-0" />
                               )}
                               <span className="truncate">{statusHint}</span>
                             </p>
-                            {typeof s.restartCount === 'number' &&
-                            data.timerFunction === 'start-over' &&
-                            s.restartCount > 0 ? (
-                              <p className="text-xs text-muted-foreground">
-                                Restarts used: {s.restartCount}
-                                {s.maxRestarts == null ? ' (unlimited)' : ` / ${s.maxRestarts}`}
-                              </p>
-                            ) : null}
                           </div>
                         </div>
                         <div className="flex shrink-0 flex-wrap items-center gap-3 sm:justify-end">
@@ -276,16 +258,14 @@ export function StudentAssessmentDetailPage() {
                             <Button
                               size="sm"
                               disabled={busy}
-                              onClick={() => startOrResume(s.subject.id)}
+                              onClick={() => startSubject(s.subject.id)}
                             >
                               {busy ? (
                                 <Loader2 className="h-4 w-4 animate-spin" />
-                              ) : s.state === 'in_progress' || s.state === 'paused' ? (
-                                <BookOpenCheck className="h-4 w-4" />
                               ) : (
                                 <Play className="h-4 w-4" />
                               )}
-                              {s.state === 'in_progress' || s.state === 'paused' ? 'Resume' : 'Start'}
+                              Start
                             </Button>
                           ) : null}
                         </div>

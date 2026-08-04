@@ -148,7 +148,6 @@ function buildRandomQuestions(count: number, subjectCount: number, gradeLevel: n
 async function main() {
   await prisma.attemptResponse.deleteMany();
   await prisma.subjectAttempt.deleteMany();
-  await prisma.subjectAttemptRestart.deleteMany();
   await prisma.assessmentSubject.deleteMany();
   await prisma.assessment.deleteMany();
   await prisma.question.deleteMany();

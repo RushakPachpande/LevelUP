@@ -108,7 +108,6 @@ model Subject {
   questions          Question[]
   assessmentSubjects AssessmentSubject[]
   attempts           SubjectAttempt[]
-  restarts           SubjectAttemptRestart[]
 
   @@unique([schoolId, code])
   @@unique([schoolId, name])
@@ -205,7 +204,6 @@ model Student {
   grade        Grade                   @relation(fields: [gradeId], references: [id])
   attempts     SubjectAttempt[]
   authSessions AuthSession[]
-  restarts     SubjectAttemptRestart[]
 
   @@unique([schoolId, registrationId])
   @@index([schoolId, gradeId])
@@ -251,8 +249,6 @@ model Assessment {
   showScoresToStudent  Boolean          @default(false) @map("show_scores_to_student")
   instructions         String?
   status               AssessmentStatus @default(draft)
-  /** null = unlimited; 0 = no restarts after first interrupt; N = max voids per subject */
-  maxRestarts          Int?             @map("max_restarts")
   startsAt             DateTime?        @map("starts_at")
   endsAt               DateTime?        @map("ends_at")
   createdAt            DateTime         @default(now()) @map("created_at")
@@ -262,30 +258,9 @@ model Assessment {
   grade    Grade               @relation(fields: [gradeId], references: [id])
   subjects AssessmentSubject[]
   attempts SubjectAttempt[]
-  restarts SubjectAttemptRestart[]
 
   @@index([schoolId, gradeId, status])
   @@map("assessments")
-}
-
-model SubjectAttemptRestart {
-  id           String    @id @default(uuid())
-  schoolId     String    @map("school_id")
-  assessmentId String    @map("assessment_id")
-  studentId    String    @map("student_id")
-  subjectId    String    @map("subject_id")
-  restartCount Int       @default(0) @map("restart_count")
-  exhaustedAt  DateTime? @map("exhausted_at")
-  createdAt    DateTime  @default(now()) @map("created_at")
-  updatedAt    DateTime  @updatedAt @map("updated_at")
-
-  assessment Assessment @relation(fields: [assessmentId], references: [id], onDelete: Cascade)
-  student    Student    @relation(fields: [studentId], references: [id], onDelete: Cascade)
-  subject    Subject    @relation(fields: [subjectId], references: [id], onDelete: Cascade)
-
-  @@unique([studentId, assessmentId, subjectId])
-  @@index([schoolId, assessmentId])
-  @@map("subject_attempt_restarts")
 }
 
 model AssessmentSubject {
@@ -315,10 +290,6 @@ model SubjectAttempt {
   currentIndex    Int           @default(0) @map("current_index")
   startedAt       DateTime      @default(now()) @map("started_at")
   deadlineAt      DateTime      @map("deadline_at")
-  pausedAt        DateTime?     @map("paused_at")
-  remainingMs     Int?          @map("remaining_ms")
-  lastHeartbeat   DateTime?     @map("last_heartbeat")
-  tabSwitchCount  Int           @default(0) @map("tab_switch_count")
   submittedAt     DateTime?     @map("submitted_at")
   score           Float?
   maxScore        Float?

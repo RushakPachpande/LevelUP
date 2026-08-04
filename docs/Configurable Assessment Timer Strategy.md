@@ -1,5 +1,7 @@
 # Feature Specification: Configurable Assessment Timer Strategy
 
+> **Superseded:** LevelUp no longer uses `TIMER_FUNCTION`, heartbeat, or restart quotas. Incomplete exits discard the attempt; deadline auto-submit remains. See the root `README.md`.
+
 ## Objective
 
 Redesign the assessment timer architecture so that **the backend is always the source of truth** for assessment sessions and timer state.

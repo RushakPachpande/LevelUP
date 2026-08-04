@@ -1,6 +1,5 @@
 import { prisma } from './prisma.js';
 import { AppError } from './errors.js';
-import { isPaused } from './attempt-lifecycle.js';
 
 export type AssessmentWindowFields = {
   startsAt: Date | null;
@@ -77,30 +76,24 @@ export async function getActiveAssessmentForStudent(studentId: string, assessmen
   return { student, assessment, now };
 }
 
-export type AssessmentListStatus = 'available' | 'in_progress' | 'paused' | 'completed';
+export type AssessmentListStatus = 'available' | 'in_progress' | 'completed';
 
 export function rollupAssessmentStatus(
-  subjectStates: Array<'locked' | 'available' | 'in_progress' | 'paused' | 'completed' | 'exhausted'>,
+  subjectStates: Array<'locked' | 'available' | 'in_progress' | 'completed'>,
 ): AssessmentListStatus {
   if (subjectStates.length === 0) return 'completed';
   if (subjectStates.every((s) => s === 'completed')) return 'completed';
-  if (subjectStates.some((s) => s === 'paused')) return 'paused';
-  if (subjectStates.some((s) => s === 'in_progress' || s === 'completed' || s === 'exhausted')) {
+  if (subjectStates.some((s) => s === 'in_progress' || s === 'completed')) {
     return 'in_progress';
   }
   return 'available';
 }
 
-/** Lightweight subject state for list rollup (no restart exhaustion nuance needed for status). */
 export function attemptToSimpleState(
-  attempt:
-    | { status: string; pausedAt: Date | null; remainingMs: number | null }
-    | null
-    | undefined,
-): 'available' | 'in_progress' | 'paused' | 'completed' {
+  attempt: { status: string } | null | undefined,
+): 'available' | 'in_progress' | 'completed' {
   if (!attempt) return 'available';
   if (attempt.status === 'submitted' || attempt.status === 'auto_submitted') return 'completed';
-  if (isPaused(attempt)) return 'paused';
-  if (attempt.status === 'in_progress') return 'in_progress';
+  if (attempt.status === 'in_progress' || attempt.status === 'paused') return 'in_progress';
   return 'available';
 }

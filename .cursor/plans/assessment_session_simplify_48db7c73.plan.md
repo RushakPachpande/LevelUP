@@ -4,22 +4,22 @@ overview: "Simplify assessment session management: disable text selection on the
 todos:
   - id: text-select
     content: Add select-none on assessment UI; select-text on editable inputs only
-    status: pending
+    status: completed
   - id: fe-strip-tracking
     content: Remove heartbeat, disconnect beacons, tab-switch UI; add reload-as-exit; simplify dashboard Start states
-    status: pending
+    status: completed
   - id: be-start-discard
     content: Rewrite POST /start to discard non-expired incomplete attempts; keep expiry finalize; delete heartbeat/disconnect/pause/resume/event routes
-    status: pending
+    status: completed
   - id: lifecycle-sweeper
     content: Simplify attempt-lifecycle; sweeper deadline-only; delete timer-mode + HEARTBEAT/TIMER_FUNCTION env
-    status: pending
+    status: completed
   - id: schema-migration
     content: "New migration: drop maxRestarts, SubjectAttemptRestart, pause/heartbeat/tabSwitch columns"
-    status: pending
+    status: completed
   - id: admin-reports-docs
     content: Remove maxRestarts/restart UI and APIs; update README/env docs
-    status: pending
+    status: completed
 isProject: false
 ---
 

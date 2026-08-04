@@ -1,6 +1,5 @@
-import { env } from '../config/env.js';
 import { prisma } from './prisma.js';
-import { applyDisconnectStrategy, finalizeAttempt, isPaused } from './attempt-lifecycle.js';
+import { finalizeAttempt } from './attempt-lifecycle.js';
 
 const SWEEP_INTERVAL_MS = 15_000;
 
@@ -12,14 +11,11 @@ async function sweepOnce() {
   running = true;
   try {
     const now = new Date();
-    const staleBefore = new Date(now.getTime() - env.HEARTBEAT_TIMEOUT_MS);
 
-    // Deadline expiry for running (non-paused) attempts
+    // Deadline expiry for running attempts → auto-submit
     const expired = await prisma.subjectAttempt.findMany({
       where: {
         status: 'in_progress',
-        pausedAt: null,
-        remainingMs: null,
         deadlineAt: { lte: now },
       },
       select: { id: true },
@@ -32,38 +28,8 @@ async function sweepOnce() {
       expiredCount += 1;
     }
 
-    // Stale heartbeats → TIMER_FUNCTION strategy
-    const candidates = await prisma.subjectAttempt.findMany({
-      where: {
-        status: 'in_progress',
-        OR: [
-          { lastHeartbeat: { lt: staleBefore } },
-          {
-            lastHeartbeat: null,
-            startedAt: { lt: staleBefore },
-          },
-        ],
-      },
-      select: {
-        id: true,
-        pausedAt: true,
-        remainingMs: true,
-        status: true,
-      },
-      take: 100,
-    });
-
-    let staleCount = 0;
-    for (const row of candidates) {
-      if (isPaused(row)) continue;
-      await applyDisconnectStrategy(row.id);
-      staleCount += 1;
-    }
-
-    if (expiredCount > 0 || staleCount > 0) {
-      console.debug(
-        `[attempt-sweeper] expired=${expiredCount} staleDisconnect=${staleCount}`,
-      );
+    if (expiredCount > 0) {
+      console.debug(`[attempt-sweeper] expired=${expiredCount}`);
     }
   } catch (err) {
     console.error('[attempt-sweeper] tick failed', err);
@@ -82,9 +48,7 @@ export function startAttemptSweeper() {
   if (typeof timer === 'object' && timer && 'unref' in timer) {
     timer.unref();
   }
-  console.log(
-    `[attempt-sweeper] started interval=${SWEEP_INTERVAL_MS}ms timeout=${env.HEARTBEAT_TIMEOUT_MS}ms`,
-  );
+  console.log(`[attempt-sweeper] started interval=${SWEEP_INTERVAL_MS}ms`);
 }
 
 export function stopAttemptSweeper() {

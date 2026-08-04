@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { Navigate, useNavigate, useParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { motion } from 'framer-motion';
-import { api, API_URL } from '@/lib/api';
+import { api } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import { resolveMediaUrl } from '@/lib/media';
 import { Button } from '@/components/ui/button';
@@ -16,8 +16,6 @@ type CurrentPayload = {
   completed?: boolean;
   subjectComplete?: boolean;
   autoSubmitted?: boolean;
-  heartbeatIntervalMs?: number;
-  heartbeatTimeoutMs?: number;
   attempt?: {
     id: string;
     assessmentId?: string;
@@ -27,9 +25,7 @@ type CurrentPayload = {
     deadlineAt: string;
     warningMinutes: number;
     subject: { name: string };
-    paused?: boolean;
     remainingMs?: number | null;
-    tabSwitchCount?: number;
   };
   question?: {
     id: string;
@@ -43,24 +39,6 @@ type CurrentPayload = {
   };
   serverNow?: string;
 };
-
-type HeartbeatPayload = {
-  ok?: boolean;
-  status?: string;
-  expired?: boolean;
-  autoSubmitted?: boolean;
-  paused?: boolean;
-  deadlineAt?: string;
-  remainingMs?: number | null;
-  serverNow?: string;
-  heartbeatIntervalMs?: number;
-};
-
-function tabSwitchTone(count: number) {
-  if (count <= 5) return 'border-amber-400/50 bg-amber-100 text-amber-900 dark:bg-amber-950/80 dark:text-amber-100';
-  if (count <= 10) return 'border-orange-500/60 bg-orange-100 text-orange-950 dark:bg-orange-950/80 dark:text-orange-100';
-  return 'border-red-500 bg-red-100 text-red-950 dark:bg-red-950/90 dark:text-red-50';
-}
 
 function timerTone(remainingMs: number | null) {
   if (remainingMs == null) return { className: 'bg-card border-border', pulse: false, strong: false };
@@ -81,23 +59,9 @@ function timerTone(remainingMs: number | null) {
   return { className: 'bg-card border-border', pulse: false, strong: false };
 }
 
-/** Server interprets by TIMER_FUNCTION: pause / void / no-op */
-function beaconDisconnect(attemptId: string, token: string) {
-  const url = `${API_URL}/api/attempts/${attemptId}/disconnect`;
-  try {
-    void fetch(url, {
-      method: 'POST',
-      credentials: 'include',
-      headers: {
-        Authorization: `Bearer ${token}`,
-        'Content-Type': 'application/json',
-      },
-      body: '{}',
-      keepalive: true,
-    });
-  } catch {
-    // best-effort on unload
-  }
+function isBrowserReload() {
+  const nav = performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming | undefined;
+  return nav?.type === 'reload';
 }
 
 export function AssessmentPage() {
@@ -107,13 +71,14 @@ export function AssessmentPage() {
   const qc = useQueryClient();
   const startedAt = useRef(Date.now());
   const autoSubmitLock = useRef(false);
+  const reloadHandled = useRef(false);
   const [answer, setAnswer] = useState<unknown>(null);
   const [selectedMulti, setSelectedMulti] = useState<string[]>([]);
   const [clockOffset, setClockOffset] = useState(0);
   const [remainingMs, setRemainingMs] = useState<number | null>(null);
-  const [tabSwitchCount, setTabSwitchCount] = useState(0);
+  const [reloadExit, setReloadExit] = useState(false);
 
-  const enabled = !!attemptId && !!token && user?.role === 'student';
+  const enabled = !!attemptId && !!token && user?.role === 'student' && !reloadExit;
 
   const { data, refetch, isLoading } = useQuery({
     queryKey: ['attempt-current', attemptId, user?.id],
@@ -129,10 +94,7 @@ export function AssessmentPage() {
     startedAt.current = Date.now();
     setAnswer(null);
     setSelectedMulti([]);
-    if (typeof data?.attempt?.tabSwitchCount === 'number') {
-      setTabSwitchCount(data.attempt.tabSwitchCount);
-    }
-  }, [data?.question?.id, data?.serverNow, data?.attempt?.tabSwitchCount]);
+  }, [data?.question?.id, data?.serverNow]);
 
   const assessmentReturnPath = (assessmentId?: string) =>
     assessmentId ? `/student/assessments/${assessmentId}` : '/student';
@@ -155,13 +117,34 @@ export function AssessmentPage() {
     nav(subjectCompletePath(assessmentId));
   };
 
-  // Display-only countdown. Expiry navigation is server-driven (heartbeat /current).
+  // Browser reload = exit: discard incomplete attempt and return to dashboard
+  useEffect(() => {
+    if (!attemptId || !token || user?.role !== 'student') return;
+    if (reloadHandled.current) return;
+    if (!isBrowserReload()) return;
+    reloadHandled.current = true;
+    setReloadExit(true);
+
+    void api<{ discarded?: boolean; expired?: boolean; assessmentId?: string }>(
+      `/api/attempts/${attemptId}/discard`,
+      { method: 'POST', token, body: '{}' },
+    )
+      .then((res) => {
+        invalidateStudentQueries(res.assessmentId);
+        if (res.expired) {
+          nav(subjectCompletePath(res.assessmentId), { replace: true });
+          return;
+        }
+        nav(assessmentReturnPath(res.assessmentId), { replace: true });
+      })
+      .catch(() => {
+        nav('/student', { replace: true });
+      });
+  }, [attemptId, token, user?.role, nav, qc, user?.id]);
+
+  // Display-only countdown. Expiry navigation is server-driven via /current.
   useEffect(() => {
     if (!data?.attempt?.deadlineAt || !enabled) return;
-    if (data.attempt.paused) {
-      setRemainingMs(data.attempt.remainingMs ?? 0);
-      return;
-    }
 
     const tick = () => {
       const now = Date.now() + clockOffset;
@@ -193,142 +176,15 @@ export function AssessmentPage() {
     tick();
     const id = setInterval(tick, 1000);
     return () => clearInterval(id);
-  }, [
-    data?.attempt?.deadlineAt,
-    data?.attempt?.paused,
-    data?.attempt?.remainingMs,
-    clockOffset,
-    attemptId,
-    token,
-    nav,
-    enabled,
-    qc,
-    user?.id,
-  ]);
+  }, [data?.attempt?.deadlineAt, clockOffset, attemptId, token, nav, enabled, qc, user?.id]);
 
-  // Primary disconnect detection: heartbeat while attempt is running
-  useEffect(() => {
-    if (!enabled || !attemptId || !token) return;
-    if (data?.attempt?.paused) return;
-
-    const intervalMs = data?.heartbeatIntervalMs ?? 20_000;
-
-    const beat = () => {
-      void api<HeartbeatPayload>(`/api/attempts/${attemptId}/heartbeat`, {
-        method: 'POST',
-        token,
-        body: '{}',
-      })
-        .then((res) => {
-          if (res.serverNow) {
-            setClockOffset(new Date(res.serverNow).getTime() - Date.now());
-          }
-          if (res.expired || res.autoSubmitted || res.status === 'auto_submitted' || res.status === 'submitted') {
-            leaveOnServerExpiry();
-            return;
-          }
-          if (res.status === 'paused' || res.paused || res.status === 'voided') {
-            // Confirm via /current before bouncing — avoids a single race heartbeat after remount
-            void refetch()
-              .then((result) => {
-                const cur = result.data;
-                if (cur?.attempt && !cur.expired && !cur.completed) {
-                  return;
-                }
-                const aid = cur?.attempt?.assessmentId ?? data?.attempt?.assessmentId;
-                invalidateStudentQueries(aid);
-                nav(assessmentReturnPath(aid));
-              })
-              .catch(() => {
-                const aid = data?.attempt?.assessmentId;
-                invalidateStudentQueries(aid);
-                nav(assessmentReturnPath(aid));
-              });
-            return;
-          }
-          if (typeof res.remainingMs === 'number') {
-            setRemainingMs(res.remainingMs);
-          } else if (res.deadlineAt) {
-            const left = new Date(res.deadlineAt).getTime() - (Date.now() + clockOffset);
-            setRemainingMs(Math.max(0, left));
-          }
-        })
-        .catch(() => undefined);
-    };
-
-    beat();
-    const id = setInterval(beat, intervalMs);
-    return () => clearInterval(id);
-  }, [
-    attemptId,
-    token,
-    enabled,
-    data?.attempt?.paused,
-    data?.heartbeatIntervalMs,
-    clockOffset,
-    nav,
-    qc,
-    user?.id,
-    refetch,
-  ]);
-
-  // Disconnect beacon on unload / offline only — not on React effect teardown
-  // (Strict Mode remount + SPA unmount must not void a live attempt).
-  useEffect(() => {
-    if (!enabled || !attemptId || !token) return;
-
-    const pause = () => beaconDisconnect(attemptId, token);
-
-    const onOffline = () => {
-      pause();
-    };
-    const onPageHide = () => {
-      pause();
-    };
-    const onBeforeUnload = () => {
-      pause();
-    };
-    const onOnline = () => {
-      void refetch();
-    };
-
-    window.addEventListener('offline', onOffline);
-    window.addEventListener('pagehide', onPageHide);
-    window.addEventListener('beforeunload', onBeforeUnload);
-    window.addEventListener('online', onOnline);
-    return () => {
-      window.removeEventListener('offline', onOffline);
-      window.removeEventListener('pagehide', onPageHide);
-      window.removeEventListener('beforeunload', onBeforeUnload);
-      window.removeEventListener('online', onOnline);
-    };
-  }, [attemptId, token, enabled, refetch]);
-
-  // Tab switch: count only (does not pause)
+  // Block paste on the assessment surface
   useEffect(() => {
     if (!enabled) return;
-    const onVis = () => {
-      if (document.visibilityState === 'hidden') {
-        api<{ tabSwitchCount?: number }>(`/api/attempts/${attemptId}/event`, {
-          method: 'POST',
-          token,
-          body: JSON.stringify({ type: 'tab_blur', meta: { at: new Date().toISOString() } }),
-        })
-          .then((res) => {
-            if (typeof res.tabSwitchCount === 'number') setTabSwitchCount(res.tabSwitchCount);
-            else setTabSwitchCount((c) => c + 1);
-          })
-          .catch(() => undefined);
-      }
-    };
-    document.addEventListener('visibilitychange', onVis);
     const blockPaste = (e: ClipboardEvent) => e.preventDefault();
     document.addEventListener('paste', blockPaste);
-    return () => {
-      document.removeEventListener('visibilitychange', onVis);
-      document.removeEventListener('paste', blockPaste);
-    };
-  }, [attemptId, token, enabled]);
+    return () => document.removeEventListener('paste', blockPaste);
+  }, [enabled]);
 
   const submitMut = useMutation({
     mutationFn: async () => {
@@ -371,6 +227,13 @@ export function AssessmentPage() {
   const tone = timerTone(remainingMs);
 
   if (!user || user.role !== 'student') return <Navigate to="/login" replace />;
+  if (reloadExit) {
+    return (
+      <div className="flex min-h-svh items-center justify-center text-muted-foreground">
+        Leaving assessment…
+      </div>
+    );
+  }
   if (data?.expired || data?.completed) {
     const aid = data?.attempt?.assessmentId;
     return (
@@ -389,7 +252,10 @@ export function AssessmentPage() {
   const progressLabel = `Q ${(data?.attempt?.currentIndex ?? 0) + 1}/${data?.attempt?.total ?? '—'}`;
 
   return (
-    <div className="relative min-h-svh overflow-x-hidden text-foreground" onCopy={(e) => e.preventDefault()}>
+    <div
+      className="relative min-h-svh select-none overflow-x-hidden text-foreground"
+      onCopy={(e) => e.preventDefault()}
+    >
       <div
         aria-hidden
         className="pointer-events-none absolute inset-0 -z-10"
@@ -407,16 +273,6 @@ export function AssessmentPage() {
           </div>
           <div className="flex flex-wrap items-center gap-2">
             <ThemeToggle />
-            {tabSwitchCount > 0 ? (
-              <div
-                className={cn(
-                  'rounded-lg border px-2.5 py-1.5 text-xs font-semibold tabular-nums',
-                  tabSwitchTone(tabSwitchCount),
-                )}
-              >
-                Tab switches: {tabSwitchCount}
-              </div>
-            ) : null}
             <motion.div
               className={cn('rounded-lg border px-3 py-2 font-mono text-lg tabular-nums', tone.className)}
               animate={
@@ -432,19 +288,13 @@ export function AssessmentPage() {
                   : undefined
               }
             >
-              {data?.attempt?.paused ? 'Paused' : timerLabel}
+              {timerLabel}
             </motion.div>
           </div>
         </div>
       </header>
 
       <main className="mx-auto w-full max-w-3xl px-4 py-6 sm:px-6">
-        {data?.attempt?.paused ? (
-          <p className="mb-4 rounded-lg border border-border bg-muted/40 px-3 py-2 text-sm text-muted-foreground">
-            Connection paused — timer resumes when you reconnect.
-          </p>
-        ) : null}
-
         <Card className="border-border/80 shadow-sm">
           <CardContent className="space-y-4 pt-5">
             {isLoading ? <p className="text-muted-foreground">Loading question…</p> : null}
@@ -523,6 +373,7 @@ export function AssessmentPage() {
                 {q.type === 'numerical' && (
                   <Input
                     type="number"
+                    className="select-text"
                     value={answer == null ? '' : String(answer)}
                     onChange={(e) => setAnswer(e.target.value === '' ? null : Number(e.target.value))}
                   />
@@ -530,7 +381,7 @@ export function AssessmentPage() {
 
                 {(q.type === 'short_text' || q.type === 'long_text') && (
                   <textarea
-                    className="min-h-28 w-full rounded-lg border border-input bg-card p-3 text-foreground"
+                    className="min-h-28 w-full select-text rounded-lg border border-input bg-card p-3 text-foreground"
                     value={answer == null ? '' : String(answer)}
                     onChange={(e) => setAnswer(e.target.value)}
                     onPaste={(e) => e.preventDefault()}
@@ -539,7 +390,7 @@ export function AssessmentPage() {
 
                 <Button
                   className="w-full sm:w-auto"
-                  disabled={submitMut.isPending || data?.attempt?.paused}
+                  disabled={submitMut.isPending}
                   onClick={() => submitMut.mutate()}
                 >
                   {submitMut.isPending ? 'Saving…' : 'Submit & next'}

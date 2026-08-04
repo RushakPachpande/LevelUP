@@ -35,8 +35,8 @@ export function progressStatusLabel(status: string | null | undefined): string {
 
 export function progressStatusTone(status: string | null | undefined): LabelTone {
   if (status === 'completed' || status === 'submitted' || status === 'auto_submitted') return 'success';
-  if (status === 'in_progress' || status === 'paused') return 'warn';
-  if (status === 'voided' || status === 'exhausted') return 'danger';
+  if (status === 'in_progress') return 'warn';
+  if (status === 'voided') return 'danger';
   return 'default';
 }
 
@@ -66,12 +66,4 @@ export function activeStatusTone(status: string | boolean | null | undefined): L
   if (status === 'active') return 'success';
   if (status === 'inactive') return 'danger';
   return 'default';
-}
-
-export function timerFunctionLabel(mode: string | null | undefined): string {
-  if (!mode) return '—';
-  if (mode === 'start-over') return 'Start over';
-  if (mode === 'pause-timer') return 'Pause timer';
-  if (mode === 'none') return 'None';
-  return humanizeKey(mode);
 }

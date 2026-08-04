@@ -24,7 +24,7 @@ type AssessmentSummary = {
   grade: { label: string };
   subjectCount: number;
   completedSubjectCount: number;
-  status: 'available' | 'in_progress' | 'paused' | 'completed';
+  status: 'available' | 'in_progress' | 'completed';
 };
 
 type DashboardList = {
@@ -100,7 +100,7 @@ export function StudentDashboardPage() {
           open={logoutOpen}
           onOpenChange={setLogoutOpen}
           title="Log out?"
-          description="You can sign back in with your Registration ID to resume if an assessment is still open."
+          description="You can sign back in with your Registration ID. Incomplete subject attempts are discarded if you leave before submitting."
           confirmLabel="Log out"
           variant="destructive"
           loading={loggingOut}
@@ -140,7 +140,7 @@ export function StudentDashboardPage() {
                 Your assessments
               </h1>
               <p className="text-sm text-muted-foreground sm:text-base">
-                Choose an assessment to view its subject rounds and continue where you left off.
+                Choose an assessment to view its subject rounds and start each subject.
               </p>
             </section>
 

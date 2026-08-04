@@ -1,3 +1,5 @@
+> **Superseded:** LevelUp no longer uses `TIMER_FUNCTION`, heartbeat, or restart quotas. Incomplete exits discard the attempt; deadline auto-submit remains. See the root `README.md`.
+
 ### Configurable Assessment Timer Behaviour (Environment Variable)
 
 Make the assessment interruption behaviour configurable through the `.env` file instead of hardcoding it.

@@ -94,7 +94,7 @@ CORS_ORIGIN=https://levelup.mydomain.com
 UPLOAD_DIR=/var/www/levelup/api/uploads
 ```
 
-Optional: `OPENROUTER_API_KEY`, `TIMER_FUNCTION`, heartbeat vars (see `.env.example`).
+Optional: `OPENROUTER_API_KEY` (see `.env.example`).
 
 ```bash
 npm ci

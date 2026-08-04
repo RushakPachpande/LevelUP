@@ -6,7 +6,6 @@ import { AppError } from '../../lib/errors.js';
 import { validateBody } from '../../middleware/validate.js';
 import { AuthedRequest, requireAuth, requireAdmin } from '../../middleware/auth.js';
 import { createNotification } from '../../lib/notifications.js';
-import { getTimerFunction } from '../../lib/timer-mode.js';
 
 export const assessmentsRouter = Router();
 assessmentsRouter.use(requireAuth, requireAdmin);
@@ -22,8 +21,6 @@ const assessmentSchema = z.object({
   passingScore: z.number().optional().default(40),
   showScoresToStudent: z.boolean().optional().default(false),
   instructions: z.string().optional().nullable(),
-  /** null = unlimited; 0 = disabled after first interrupt; N = max voids */
-  maxRestarts: z.number().int().min(0).nullable().optional(),
   startsAt: z.string().datetime().optional().nullable(),
   endsAt: z.string().datetime().optional().nullable(),
   subjectIds: z.array(z.string().uuid()).optional(),
@@ -40,7 +37,7 @@ assessmentsRouter.get('/', async (req: AuthedRequest, res, next) => {
       },
       orderBy: { updatedAt: 'desc' },
     });
-    res.json({ assessments, timerFunction: getTimerFunction() });
+    res.json({ assessments });
   } catch (err) {
     next(err);
   }
@@ -89,7 +86,6 @@ assessmentsRouter.post('/', validateBody(assessmentSchema), async (req: AuthedRe
         passingScore: data.passingScore,
         showScoresToStudent: data.showScoresToStudent,
         instructions: data.instructions ?? null,
-        maxRestarts: data.maxRestarts === undefined ? null : data.maxRestarts,
         startsAt: data.startsAt ? new Date(data.startsAt) : null,
         endsAt: data.endsAt ? new Date(data.endsAt) : null,
         subjects: {
