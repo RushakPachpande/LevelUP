@@ -4,9 +4,18 @@ import { prisma } from '../../lib/prisma.js';
 import { AppError } from '../../lib/errors.js';
 import { validateBody } from '../../middleware/validate.js';
 import { AuthedRequest, requireAuth, requireAdmin } from '../../middleware/auth.js';
+import { getTimerFunction } from '../../lib/timer-mode.js';
 
 export const settingsRouter = Router();
 settingsRouter.use(requireAuth, requireAdmin);
+
+settingsRouter.get('/timer-function', async (_req: AuthedRequest, res, next) => {
+  try {
+    res.json({ timerFunction: getTimerFunction() });
+  } catch (err) {
+    next(err);
+  }
+});
 
 settingsRouter.get('/grades', async (req: AuthedRequest, res, next) => {
   try {

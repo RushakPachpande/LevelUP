@@ -14,7 +14,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
 import { Badge } from '@/components/ui/badge';
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Sheet, SheetBody, SheetContent, SheetFooter, SheetHeader, SheetTitle } from '@/components/ui/sheet';
 import { DateTimePicker } from '@/components/ui/date-time-picker';
 import { ConfirmDialog } from '@/components/confirm-dialog';
@@ -30,6 +30,7 @@ type Assessment = {
   passingScore: number;
   shuffleQuestions: boolean;
   shuffleOptions: boolean;
+  maxRestarts?: number | null;
   instructions?: string | null;
   startsAt?: string | null;
   endsAt?: string | null;
@@ -37,6 +38,8 @@ type Assessment = {
   grade: { id: string; label: string };
   subjects: { subjectId: string; sortOrder: number; subject: { id: string; name: string } }[];
 };
+
+type RestartMode = 'unlimited' | 'disabled' | 'limited';
 
 type FormState = {
   name: string;
@@ -48,6 +51,8 @@ type FormState = {
   shuffleQuestions: boolean;
   shuffleOptions: boolean;
   showScoresToStudent: boolean;
+  restartMode: RestartMode;
+  maxRestartsLimited: number;
   instructions: string;
   startsAt: string;
   endsAt: string;
@@ -64,11 +69,25 @@ const emptyForm: FormState = {
   shuffleQuestions: true,
   shuffleOptions: true,
   showScoresToStudent: false,
+  restartMode: 'unlimited',
+  maxRestartsLimited: 5,
   instructions: '',
   startsAt: '',
   endsAt: '',
   subjectIds: [],
 };
+
+function maxRestartsFromForm(form: FormState): number | null {
+  if (form.restartMode === 'unlimited') return null;
+  if (form.restartMode === 'disabled') return 0;
+  return Math.max(0, Number(form.maxRestartsLimited) || 0);
+}
+
+function restartModeFromValue(maxRestarts: number | null | undefined): RestartMode {
+  if (maxRestarts == null) return 'unlimited';
+  if (maxRestarts === 0) return 'disabled';
+  return 'limited';
+}
 
 function statusTone(status: string): 'success' | 'warn' | 'danger' | 'default' {
   if (status === 'published') return 'success';
@@ -121,8 +140,10 @@ export function AssessmentsPage() {
   const assessments = useQuery({
     queryKey: ['assessments'],
     enabled: !!token,
-    queryFn: () => api<{ assessments: Assessment[] }>('/api/assessments', { token }),
+    queryFn: () =>
+      api<{ assessments: Assessment[]; timerFunction?: string }>('/api/assessments', { token }),
   });
+  const timerFunction = assessments.data?.timerFunction ?? 'start-over';
 
   const activeGrades = useMemo(
     () => (grades.data?.grades ?? []).filter((g) => g.isActive !== false),
@@ -192,6 +213,8 @@ export function AssessmentsPage() {
         shuffleQuestions: a.shuffleQuestions,
         shuffleOptions: a.shuffleOptions,
         showScoresToStudent: a.showScoresToStudent,
+        restartMode: restartModeFromValue(a.maxRestarts),
+        maxRestartsLimited: a.maxRestarts && a.maxRestarts > 0 ? a.maxRestarts : 5,
         instructions: a.instructions ?? '',
         startsAt: a.startsAt ?? '',
         endsAt: a.endsAt ?? '',
@@ -215,6 +238,7 @@ export function AssessmentsPage() {
         shuffleQuestions: form.shuffleQuestions,
         shuffleOptions: form.shuffleOptions,
         showScoresToStudent: form.showScoresToStudent,
+        maxRestarts: maxRestartsFromForm(form),
         instructions: form.instructions || null,
         startsAt: form.startsAt ? new Date(form.startsAt).toISOString() : null,
         endsAt: form.endsAt ? new Date(form.endsAt).toISOString() : null,
@@ -370,7 +394,7 @@ export function AssessmentsPage() {
         description={
           assessments.isPending
             ? 'Create, configure, publish, and update grade assessments.'
-            : `${total} assessment${total === 1 ? '' : 's'}${debouncedQ || statusFilter !== 'all' || gradeFilter !== 'all' ? ' matching filters' : ''}`
+            : `${total} assessment${total === 1 ? '' : 's'}${debouncedQ || statusFilter !== 'all' || gradeFilter !== 'all' ? ' matching filters' : ''} · Server timer mode: ${timerFunction}`
         }
         actions={
           <Button onClick={openCreate}>
@@ -382,7 +406,7 @@ export function AssessmentsPage() {
 
       <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-center">
         <div className="relative min-w-0 flex-1">
-          <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+          <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
           <Input
             className="pl-9"
             placeholder="Search by name or grade…"
@@ -390,30 +414,36 @@ export function AssessmentsPage() {
             onChange={(e) => setQ(e.target.value)}
           />
         </div>
-        <Select value={statusFilter} onValueChange={setStatusFilter}>
-          <SelectTrigger className="w-full sm:w-40">
-            <SelectValue placeholder="Status" />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="all">All statuses</SelectItem>
-            <SelectItem value="draft">Draft</SelectItem>
-            <SelectItem value="published">Published</SelectItem>
-            <SelectItem value="closed">Closed</SelectItem>
-          </SelectContent>
-        </Select>
-        <Select value={gradeFilter} onValueChange={setGradeFilter}>
-          <SelectTrigger className="w-full sm:w-44">
-            <SelectValue placeholder="Grade" />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="all">All grades</SelectItem>
-            {activeGrades.map((g) => (
-              <SelectItem key={g.id} value={g.id}>
-                {g.label}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
+        <div className="flex w-full flex-col gap-3 sm:w-auto sm:shrink-0 sm:flex-row sm:items-center">
+          <Select value={statusFilter} onValueChange={setStatusFilter}>
+            <SelectTrigger className="w-full sm:w-40">
+              <SelectValue placeholder="Status" />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectGroup>
+                <SelectItem value="all">All statuses</SelectItem>
+                <SelectItem value="draft">Draft</SelectItem>
+                <SelectItem value="published">Published</SelectItem>
+                <SelectItem value="closed">Closed</SelectItem>
+              </SelectGroup>
+            </SelectContent>
+          </Select>
+          <Select value={gradeFilter} onValueChange={setGradeFilter}>
+            <SelectTrigger className="w-full sm:w-44">
+              <SelectValue placeholder="Grade" />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectGroup>
+                <SelectItem value="all">All grades</SelectItem>
+                {activeGrades.map((g) => (
+                  <SelectItem key={g.id} value={g.id}>
+                    {g.label}
+                  </SelectItem>
+                ))}
+              </SelectGroup>
+            </SelectContent>
+          </Select>
+        </div>
       </div>
 
       {assessments.isError ? (
@@ -473,11 +503,13 @@ export function AssessmentsPage() {
                     <SelectValue placeholder="Select grade" />
                   </SelectTrigger>
                   <SelectContent>
-                    {activeGrades.map((g) => (
-                      <SelectItem key={g.id} value={g.id}>
-                        {g.label}
-                      </SelectItem>
-                    ))}
+                    <SelectGroup>
+                      {activeGrades.map((g) => (
+                        <SelectItem key={g.id} value={g.id}>
+                          {g.label}
+                        </SelectItem>
+                      ))}
+                    </SelectGroup>
                   </SelectContent>
                 </Select>
               </div>
@@ -558,6 +590,36 @@ export function AssessmentsPage() {
                     {label}
                   </label>
                 ))}
+              </div>
+              <div className="space-y-2">
+                <Label>Max restarts (per subject)</Label>
+                <p className="text-xs text-muted-foreground">
+                  Applies when server <code className="text-foreground">TIMER_FUNCTION=start-over</code>. Current
+                  mode: {timerFunction}.
+                </p>
+                <Select
+                  value={form.restartMode}
+                  onValueChange={(v) => setForm({ ...form, restartMode: v as RestartMode })}
+                >
+                  <SelectTrigger>
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectGroup>
+                      <SelectItem value="unlimited">Unlimited restarts</SelectItem>
+                      <SelectItem value="disabled">Disable restarts (lock after first interrupt)</SelectItem>
+                      <SelectItem value="limited">Limited restarts</SelectItem>
+                    </SelectGroup>
+                  </SelectContent>
+                </Select>
+                {form.restartMode === 'limited' ? (
+                  <Input
+                    type="number"
+                    min={1}
+                    value={form.maxRestartsLimited}
+                    onChange={(e) => setForm({ ...form, maxRestartsLimited: Number(e.target.value) })}
+                  />
+                ) : null}
               </div>
               <div className="space-y-2">
                 <Label>Subject order</Label>

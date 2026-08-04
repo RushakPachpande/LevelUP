@@ -7,6 +7,14 @@ import {
   PaginationPrevious,
   PaginationEllipsis,
 } from '@/components/ui/pagination';
+import {
+  Select,
+  SelectContent,
+  SelectGroup,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
 
 const PAGE_SIZES = [10, 20, 50] as const;
 
@@ -34,7 +42,7 @@ export function AdminPagination({ page, limit, total, onPageChange, onLimitChang
   const totalPages = Math.max(1, Math.ceil(total / limit) || 1);
   const safePage = Math.min(Math.max(1, page), totalPages);
   const from = total === 0 ? 0 : (safePage - 1) * limit + 1;
-  const to = Math.min(total, safePage * limit);
+  const to = Math.min(safePage * limit, total);
   const pages = pageList(safePage, totalPages);
 
   return (
@@ -45,17 +53,20 @@ export function AdminPagination({ page, limit, total, onPageChange, onLimitChang
         </span>
         <label className="flex items-center gap-2">
           <span>Rows</span>
-          <select
-            className="h-8 rounded-md border border-input bg-card px-2 text-sm text-foreground"
-            value={limit}
-            onChange={(e) => onLimitChange(Number(e.target.value))}
-          >
-            {PAGE_SIZES.map((size) => (
-              <option key={size} value={size}>
-                {size}
-              </option>
-            ))}
-          </select>
+          <Select value={String(limit)} onValueChange={(v) => onLimitChange(Number(v))}>
+            <SelectTrigger size="sm" className="w-[4.5rem]">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectGroup>
+                {PAGE_SIZES.map((size) => (
+                  <SelectItem key={size} value={String(size)}>
+                    {size}
+                  </SelectItem>
+                ))}
+              </SelectGroup>
+            </SelectContent>
+          </Select>
         </label>
       </div>
 

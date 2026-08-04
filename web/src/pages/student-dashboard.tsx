@@ -1,8 +1,9 @@
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { Link, Navigate, useNavigate } from 'react-router-dom';
+import { Navigate, useNavigate } from 'react-router-dom';
+// import { Link } from 'react-router-dom'; // used by completion screen CTA below
 import {
-  ArrowRight,
+  // ArrowRight, // used by completion screen CTA below
   BookOpenCheck,
   CheckCircle2,
   Clock,
@@ -11,7 +12,8 @@ import {
   LogOut,
   Play,
 } from 'lucide-react';
-import { api } from '@/lib/api';
+import { toast } from 'sonner';
+import { api, ApiError } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import { Avatar } from '@/components/ui/avatar';
 import { Button } from '@/components/ui/button';
@@ -32,19 +34,25 @@ type Dashboard = {
     instructions?: string;
     showScoresToStudent: boolean;
     timerMinutes: number;
+    maxRestarts?: number | null;
     grade: { label: string };
   };
+  timerFunction?: string;
   subjects: {
     subject: { id: string; name: string };
-    state: 'locked' | 'available' | 'in_progress' | 'completed';
+    state: 'locked' | 'available' | 'in_progress' | 'paused' | 'completed' | 'exhausted';
+    restartCount?: number;
+    maxRestarts?: number | null;
+    restartsExhausted?: boolean;
     attempt: { id: string; score?: number; maxScore?: number } | null;
   }[];
   completed: boolean;
 };
 
-function stateTone(state: Dashboard['subjects'][number]['state']): 'success' | 'warn' | 'default' {
+function stateTone(state: Dashboard['subjects'][number]['state']): 'success' | 'warn' | 'danger' | 'default' {
   if (state === 'completed') return 'success';
-  if (state === 'in_progress') return 'warn';
+  if (state === 'in_progress' || state === 'paused') return 'warn';
+  if (state === 'exhausted') return 'danger';
   return 'default';
 }
 
@@ -71,13 +79,16 @@ export function StudentDashboardPage() {
   async function startOrResume(subjectId: string, _attemptId?: string) {
     setStartingId(subjectId);
     try {
-      // Always hit /start so server can resume a paused in_progress attempt
+      // Always hit /start so server can resume / void / create per TIMER_FUNCTION
       const res = await api<{ attemptId: string }>('/api/attempts/start', {
         method: 'POST',
         token,
         body: JSON.stringify({ subjectId }),
       });
       nav(`/student/assessment/${res.attemptId}`);
+    } catch (err) {
+      toast.error(err instanceof ApiError ? err.message : 'Could not start subject');
+      void refetch();
     } finally {
       setStartingId(null);
     }
@@ -181,6 +192,7 @@ export function StudentDashboardPage() {
                     {data.completed ? <Badge tone="success">Assessment complete</Badge> : null}
                   </div>
                 </div>
+                {/* Hidden for now — restore when completion screen should be reachable from dashboard
                 {data.completed ? (
                   <div className="mt-5">
                     <Button asChild>
@@ -192,6 +204,7 @@ export function StudentDashboardPage() {
                     </Button>
                   </div>
                 ) : null}
+                */}
               </div>
             </section>
 
@@ -207,14 +220,15 @@ export function StudentDashboardPage() {
 
               <div className="grid gap-4 sm:grid-cols-2">
                 {data.subjects.map((s, index) => {
-                  const actionable = s.state === 'available' || s.state === 'in_progress';
+                  const actionable =
+                    s.state === 'available' || s.state === 'in_progress' || s.state === 'paused';
                   const busy = startingId === s.subject.id;
                   return (
                     <Card
                       key={s.subject.id}
                       className={cn(
                         'flex flex-col transition-shadow',
-                        s.state === 'locked' && 'opacity-75',
+                        (s.state === 'locked' || s.state === 'exhausted') && 'opacity-75',
                         actionable && 'hover:shadow-md',
                       )}
                     >
@@ -228,10 +242,20 @@ export function StudentDashboardPage() {
                                 <Lock className="h-3.5 w-3.5" />
                                 Complete the previous subject first
                               </>
+                            ) : s.state === 'exhausted' ? (
+                              <>
+                                <Lock className="h-3.5 w-3.5" />
+                                No restart attempts remaining
+                              </>
                             ) : s.state === 'completed' ? (
                               <>
                                 <CheckCircle2 className="h-3.5 w-3.5" />
                                 Finished
+                              </>
+                            ) : s.state === 'paused' ? (
+                              <>
+                                <BookOpenCheck className="h-3.5 w-3.5" />
+                                Timer paused — resume to continue
                               </>
                             ) : s.state === 'in_progress' ? (
                               <>
@@ -245,6 +269,14 @@ export function StudentDashboardPage() {
                               </>
                             )}
                           </CardDescription>
+                          {typeof s.restartCount === 'number' &&
+                          data.timerFunction === 'start-over' &&
+                          s.restartCount > 0 ? (
+                            <p className="text-xs text-muted-foreground">
+                              Restarts used: {s.restartCount}
+                              {s.maxRestarts == null ? ' (unlimited)' : ` / ${s.maxRestarts}`}
+                            </p>
+                          ) : null}
                         </div>
                         <Badge tone={stateTone(s.state)}>{stateLabel(s.state)}</Badge>
                       </CardHeader>
@@ -263,12 +295,12 @@ export function StudentDashboardPage() {
                           <Button disabled={busy} onClick={() => startOrResume(s.subject.id, s.attempt?.id)}>
                             {busy ? (
                               <Loader2 className="h-4 w-4 animate-spin" />
-                            ) : s.state === 'in_progress' ? (
+                            ) : s.state === 'in_progress' || s.state === 'paused' ? (
                               <BookOpenCheck className="h-4 w-4" />
                             ) : (
                               <Play className="h-4 w-4" />
                             )}
-                            {s.state === 'in_progress' ? 'Resume' : 'Start'}
+                            {s.state === 'in_progress' || s.state === 'paused' ? 'Resume' : 'Start'}
                           </Button>
                         ) : null}
                       </CardContent>

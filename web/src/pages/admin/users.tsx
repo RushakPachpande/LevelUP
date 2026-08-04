@@ -12,6 +12,14 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import {
+  Select,
+  SelectContent,
+  SelectGroup,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
+import {
   Dialog,
   DialogContent,
   DialogDescription,
@@ -270,16 +278,21 @@ export function UsersPage() {
             </div>
             <div className="space-y-2">
               <Label htmlFor="edit-status">Status</Label>
-              <select
-                id="edit-status"
-                className="flex h-10 w-full rounded-lg border border-input bg-card px-3 text-sm"
+              <Select
                 value={editForm.isActive ? 'active' : 'inactive'}
                 disabled={editingSelf}
-                onChange={(e) => setEditForm({ ...editForm, isActive: e.target.value === 'active' })}
+                onValueChange={(v) => setEditForm({ ...editForm, isActive: v === 'active' })}
               >
-                <option value="active">Active</option>
-                <option value="inactive">Inactive</option>
-              </select>
+                <SelectTrigger id="edit-status">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectGroup>
+                    <SelectItem value="active">Active</SelectItem>
+                    <SelectItem value="inactive">Inactive</SelectItem>
+                  </SelectGroup>
+                </SelectContent>
+              </Select>
               {editingSelf ? (
                 <p className="text-xs text-muted-foreground">You cannot deactivate your own account here.</p>
               ) : null}

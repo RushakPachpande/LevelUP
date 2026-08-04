@@ -1,0 +1,26 @@
+# Frontend SPA — add as a NEW site only. Do not change other server blocks.
+# 1. sudo cp deploy/nginx/levelup.conf.example /etc/nginx/sites-available/levelup
+# 2. Edit root path and server_name
+# 3. sudo ln -s /etc/nginx/sites-available/levelup /etc/nginx/sites-enabled/
+# 4. sudo nginx -t && sudo systemctl reload nginx
+# 5. sudo certbot --nginx -d levelup.mydomain.com
+
+server {
+    listen 80;
+    listen [::]:80;
+    server_name levelup.mydomain.com;
+
+    root /var/www/levelup/web/dist;
+    index index.html;
+
+    location / {
+        try_files $uri $uri/ /index.html;
+    }
+
+    # Optional: cache hashed assets
+    location /assets/ {
+        try_files $uri =404;
+        expires 7d;
+        add_header Cache-Control "public, immutable";
+    }
+}

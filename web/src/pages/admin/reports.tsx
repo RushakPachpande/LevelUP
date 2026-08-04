@@ -1,6 +1,6 @@
 import { useMemo, useState, type ReactNode } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { CheckCircle2, Download, Loader2, X, XCircle } from 'lucide-react';
+import { CheckCircle2, Download, Loader2, Search, X, XCircle } from 'lucide-react';
 import { toast } from 'sonner';
 import { API_URL, api } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
@@ -12,6 +12,14 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Badge } from '@/components/ui/badge';
+import {
+  Select,
+  SelectContent,
+  SelectGroup,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { cn } from '@/lib/utils';
@@ -63,8 +71,10 @@ type StudentDetail = {
   }[];
   attempts: {
     id: string;
-    subject: { name: string };
-    assessment: { name: string };
+    subject: { id: string; name: string };
+    assessment: { id: string; name: string };
+    assessmentId: string;
+    subjectId: string;
     status: string;
     score: number | null;
     maxScore: number | null;
@@ -72,6 +82,10 @@ type StudentDetail = {
     result: string | null;
     durationMinutes: number | null;
     autoSubmitted: boolean;
+    restartCount?: number;
+    maxRestarts?: number | null;
+    restartsRemaining?: number | null;
+    restartsExhausted?: boolean;
     responses: {
       id: string;
       questionText: string;
@@ -80,6 +94,16 @@ type StudentDetail = {
       timeSpentMs: number;
       needsReview: boolean;
     }[];
+  }[];
+  restarts?: {
+    assessmentId: string;
+    assessmentName: string;
+    subjectId: string;
+    subjectName: string;
+    restartCount: number;
+    maxRestarts: number | null;
+    restartsRemaining: number | null;
+    restartsExhausted: boolean;
   }[];
 };
 
@@ -186,6 +210,28 @@ export function ReportsPage() {
     onError: (e: Error) => toast.error(e.message || 'Score failed'),
   });
 
+  const resetRestartsMut = useMutation({
+    mutationFn: ({
+      studentId,
+      subjectId,
+      assessmentId,
+    }: {
+      studentId: string;
+      subjectId: string;
+      assessmentId: string;
+    }) =>
+      api(`/api/reports/students/${studentId}/subjects/${subjectId}/reset-restarts`, {
+        method: 'POST',
+        token,
+        body: JSON.stringify({ assessmentId }),
+      }),
+    onSuccess: () => {
+      toast.success('Restart counter reset');
+      qc.invalidateQueries({ queryKey: ['report-student', selectedStudentId] });
+    },
+    onError: (e: Error) => toast.error(e.message || 'Reset failed'),
+  });
+
   async function download(format: 'csv' | 'xlsx') {
     try {
       const params = new URLSearchParams({ format });
@@ -254,72 +300,97 @@ export function ReportsPage() {
           ))}
         </div>
 
-        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-          {(type === 'students' || type === 'grade' || type === 'question') && (
-            <select
-              className="flex h-10 rounded-lg border border-input bg-card px-3 text-sm"
-              value={gradeId}
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
+          <div className="relative min-w-0 flex-1">
+            <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
+            <Input
+              className="pl-9"
+              placeholder="Search…"
+              value={q}
               onChange={(e) => {
-                setGradeId(e.target.value);
+                setQ(e.target.value);
                 setPage(1);
               }}
-            >
-              <option value="">{type === 'grade' ? 'Select grade…' : 'All grades'}</option>
-              {(filters.data?.grades ?? []).map((g) => (
-                <option key={g.id} value={g.id}>
-                  {g.label}
-                </option>
-              ))}
-            </select>
-          )}
+            />
+          </div>
+          <div className="flex w-full flex-col gap-3 sm:w-auto sm:shrink-0 sm:flex-row sm:items-center">
+            {(type === 'students' || type === 'grade' || type === 'question') && (
+              <Select
+                value={gradeId || undefined}
+                onValueChange={(v) => {
+                  setGradeId(v === 'all' ? '' : v);
+                  setPage(1);
+                }}
+              >
+                <SelectTrigger className="w-full sm:w-44">
+                  <SelectValue placeholder={type === 'grade' ? 'Select grade…' : 'All grades'} />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectGroup>
+                    {type !== 'grade' ? <SelectItem value="all">All grades</SelectItem> : null}
+                    {(filters.data?.grades ?? []).map((g) => (
+                      <SelectItem key={g.id} value={g.id}>
+                        {g.label}
+                      </SelectItem>
+                    ))}
+                  </SelectGroup>
+                </SelectContent>
+              </Select>
+            )}
 
-          {(type === 'assessment' || type === 'subject' || type === 'question') && (
-            <select
-              className="flex h-10 rounded-lg border border-input bg-card px-3 text-sm"
-              value={assessmentId}
-              onChange={(e) => {
-                setAssessmentId(e.target.value);
-                setSubjectId('');
-                setPage(1);
-              }}
-            >
-              <option value="">
-                {type === 'assessment' || type === 'subject' ? 'Select assessment…' : 'All assessments'}
-              </option>
-              {(filters.data?.assessments ?? []).map((a) => (
-                <option key={a.id} value={a.id}>
-                  {a.name}
-                </option>
-              ))}
-            </select>
-          )}
+            {(type === 'assessment' || type === 'subject' || type === 'question') && (
+              <Select
+                value={assessmentId || undefined}
+                onValueChange={(v) => {
+                  setAssessmentId(v === 'all' ? '' : v);
+                  setSubjectId('');
+                  setPage(1);
+                }}
+              >
+                <SelectTrigger className="w-full sm:w-48">
+                  <SelectValue
+                    placeholder={
+                      type === 'assessment' || type === 'subject' ? 'Select assessment…' : 'All assessments'
+                    }
+                  />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectGroup>
+                    {type === 'question' ? <SelectItem value="all">All assessments</SelectItem> : null}
+                    {(filters.data?.assessments ?? []).map((a) => (
+                      <SelectItem key={a.id} value={a.id}>
+                        {a.name}
+                      </SelectItem>
+                    ))}
+                  </SelectGroup>
+                </SelectContent>
+              </Select>
+            )}
 
-          {(type === 'subject' || type === 'question') && (
-            <select
-              className="flex h-10 rounded-lg border border-input bg-card px-3 text-sm"
-              value={subjectId}
-              onChange={(e) => {
-                setSubjectId(e.target.value);
-                setPage(1);
-              }}
-            >
-              <option value="">{type === 'subject' ? 'Select subject…' : 'All subjects'}</option>
-              {(filters.data?.subjects ?? []).map((s) => (
-                <option key={s.id} value={s.id}>
-                  {s.name}
-                </option>
-              ))}
-            </select>
-          )}
-
-          <Input
-            placeholder="Search…"
-            value={q}
-            onChange={(e) => {
-              setQ(e.target.value);
-              setPage(1);
-            }}
-          />
+            {(type === 'subject' || type === 'question') && (
+              <Select
+                value={subjectId || undefined}
+                onValueChange={(v) => {
+                  setSubjectId(v === 'all' ? '' : v);
+                  setPage(1);
+                }}
+              >
+                <SelectTrigger className="w-full sm:w-44">
+                  <SelectValue placeholder={type === 'subject' ? 'Select subject…' : 'All subjects'} />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectGroup>
+                    {type !== 'subject' ? <SelectItem value="all">All subjects</SelectItem> : null}
+                    {(filters.data?.subjects ?? []).map((s) => (
+                      <SelectItem key={s.id} value={s.id}>
+                        {s.name}
+                      </SelectItem>
+                    ))}
+                  </SelectGroup>
+                </SelectContent>
+              </Select>
+            )}
+          </div>
         </div>
 
         {!listEnabled ? (
@@ -430,6 +501,50 @@ export function ReportsPage() {
               </section>
             ) : null}
 
+            {(detail.data.restarts?.length ?? 0) > 0 ? (
+              <section className="space-y-3">
+                <h3 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                  Restart counters (start-over mode)
+                </h3>
+                <ul className="divide-y divide-border rounded-xl border border-border">
+                  {detail.data.restarts!.map((r) => (
+                    <li
+                      key={`${r.assessmentId}-${r.subjectId}`}
+                      className="flex flex-wrap items-center justify-between gap-3 px-4 py-3"
+                    >
+                      <div>
+                        <p className="font-medium">
+                          {r.assessmentName}
+                          <span className="text-muted-foreground"> · {r.subjectName}</span>
+                        </p>
+                        <p className="text-sm text-muted-foreground">
+                          Restarts: {r.restartCount}
+                          {r.maxRestarts == null
+                            ? ' · unlimited'
+                            : ` · remaining ${r.restartsRemaining ?? 0} of ${r.maxRestarts}`}
+                          {r.restartsExhausted ? ' · exhausted' : ''}
+                        </p>
+                      </div>
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        disabled={resetRestartsMut.isPending || r.restartCount === 0}
+                        onClick={() =>
+                          resetRestartsMut.mutate({
+                            studentId: selectedStudentId!,
+                            subjectId: r.subjectId,
+                            assessmentId: r.assessmentId,
+                          })
+                        }
+                      >
+                        Reset counter
+                      </Button>
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            ) : null}
+
             <section className="space-y-4">
               <h3 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
                 Subject attempts
@@ -446,9 +561,34 @@ export function ReportsPage() {
                         {a.score ?? '—'}/{a.maxScore ?? '—'} ({a.pct ?? '—'}%)
                         {a.durationMinutes != null ? ` · ${a.durationMinutes} min` : ''}
                         {a.autoSubmitted ? ' · auto-submitted' : ''}
+                        {typeof a.restartCount === 'number'
+                          ? ` · restarts ${a.restartCount}${
+                              a.maxRestarts == null
+                                ? ' (unlimited)'
+                                : ` / ${a.maxRestarts}${a.restartsExhausted ? ' exhausted' : ''}`
+                            }`
+                          : ''}
                       </p>
                     </div>
-                    <Badge tone={resultTone(a.result)}>{a.result ?? a.status.replace(/_/g, ' ')}</Badge>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Badge tone={resultTone(a.result)}>{a.result ?? a.status.replace(/_/g, ' ')}</Badge>
+                      {typeof a.restartCount === 'number' && a.restartCount > 0 ? (
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          disabled={resetRestartsMut.isPending}
+                          onClick={() =>
+                            resetRestartsMut.mutate({
+                              studentId: selectedStudentId!,
+                              subjectId: a.subjectId,
+                              assessmentId: a.assessmentId,
+                            })
+                          }
+                        >
+                          Reset restarts
+                        </Button>
+                      ) : null}
+                    </div>
                   </div>
                   {a.responses.length ? (
                     <Table className="min-w-0">
