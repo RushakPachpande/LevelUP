@@ -444,7 +444,7 @@ export function QuestionsPage() {
         actions={
           <>
             <Button variant="outline" asChild>
-              <a href={`${API_URL}/api/questions/samples/csv`}>Sample CSV</a>
+              <a href={`${API_URL}/api/questions/samples/xlsx`}>Sample Excel</a>
             </Button>
             <label title={`CSV or Excel, max ${formatMb(UPLOAD_LIMITS.importBytes)}`}>
               <Button variant="secondary" asChild>

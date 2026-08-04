@@ -61,6 +61,178 @@ async function assertGradeSubjectContext(
   }
 }
 
+const QUESTION_TYPE_VALUES = Object.values(QuestionType);
+const OPTION_IDS = ['a', 'b', 'c', 'd', 'e', 'f'] as const;
+const SAMPLE_HEADERS = [
+  'gradeLevel',
+  'subjectCode',
+  'type',
+  'text',
+  'option1',
+  'option2',
+  'option3',
+  'option4',
+  'option5',
+  'option6',
+  'correctAnswer',
+  'stemImageUrl',
+] as const;
+
+type ImportRow = {
+  gradeLevel: number;
+  subjectCode: string;
+  type: string;
+  text: string;
+  option1?: string;
+  option2?: string;
+  option3?: string;
+  option4?: string;
+  option5?: string;
+  option6?: string;
+  /** Legacy pipe-separated options column */
+  options?: string;
+  correctAnswer?: string;
+  stemImageUrl?: string;
+};
+
+function cellStr(value: unknown): string {
+  if (value == null) return '';
+  if (typeof value === 'object' && value !== null && 'text' in value) {
+    return String((value as { text: unknown }).text ?? '').trim();
+  }
+  if (typeof value === 'object' && value !== null && 'result' in value) {
+    return String((value as { result: unknown }).result ?? '').trim();
+  }
+  return String(value).trim();
+}
+
+function collectOptions(row: ImportRow): string[] {
+  const fromCols = [row.option1, row.option2, row.option3, row.option4, row.option5, row.option6]
+    .map((o) => (o ?? '').trim())
+    .filter(Boolean);
+  if (fromCols.length) return fromCols;
+  if (row.options) {
+    return row.options
+      .split('|')
+      .map((o) => o.trim())
+      .filter(Boolean);
+  }
+  return [];
+}
+
+function parsePipeList(value: string): string[] {
+  return value
+    .split('|')
+    .map((s) => s.trim())
+    .filter(Boolean);
+}
+
+function buildQuestionFromImportRow(row: ImportRow): {
+  type: QuestionType;
+  content: Record<string, unknown>;
+  correctAnswer: unknown;
+} {
+  const type = row.type?.trim() as QuestionType;
+  if (!QUESTION_TYPE_VALUES.includes(type)) {
+    throw new Error(`Invalid type "${row.type ?? ''}". Use: ${QUESTION_TYPE_VALUES.join(', ')}`);
+  }
+  const text = (row.text ?? '').trim();
+  if (!text) throw new Error('Question text is required');
+
+  const stemImageUrl = (row.stemImageUrl ?? '').trim();
+  const correctRaw = (row.correctAnswer ?? '').trim();
+  if (!correctRaw) throw new Error('correctAnswer is required');
+
+  let options = collectOptions(row);
+
+  if (type === 'true_false' && options.length === 0) {
+    options = ['True', 'False'];
+  }
+
+  if (type === 'numerical') {
+    const n = Number(correctRaw);
+    if (Number.isNaN(n)) throw new Error('correctAnswer must be a number for numerical questions');
+    const content: Record<string, unknown> = { text };
+    if (stemImageUrl) content.imageUrl = stemImageUrl;
+    return { type, content, correctAnswer: n };
+  }
+
+  if (type === 'short_text' || type === 'long_text') {
+    const content: Record<string, unknown> = { text };
+    if (stemImageUrl) content.imageUrl = stemImageUrl;
+    return { type, content, correctAnswer: correctRaw };
+  }
+
+  if (type === 'image_selection') {
+    if (options.length < 2) {
+      throw new Error('image_selection needs at least 2 image URLs in option1–option6');
+    }
+    const images = options.map((url, i) => ({
+      id: OPTION_IDS[i],
+      label: OPTION_IDS[i].toUpperCase(),
+      url,
+    }));
+    const parts = parsePipeList(correctRaw);
+    const ids = parts.map((p) => {
+      const asIndex = Number(p);
+      if (Number.isInteger(asIndex) && asIndex >= 1 && asIndex <= images.length) {
+        return images[asIndex - 1].id;
+      }
+      const lower = p.toLowerCase();
+      if (images.some((img) => img.id === lower)) return lower;
+      throw new Error(
+        `correctAnswer "${p}" must be an image id (a–f) or 1-based option index for image_selection`,
+      );
+    });
+    if (!ids.length) throw new Error('correctAnswer must list at least one correct image id');
+    const content: Record<string, unknown> = { text, images };
+    if (stemImageUrl) content.imageUrl = stemImageUrl;
+    return { type, content, correctAnswer: ids };
+  }
+
+  // Choice types: single_mcq, multiple_mcq, true_false, image_mcq
+  if (options.length < 2) {
+    throw new Error(`${type} needs at least 2 options in option1–option6`);
+  }
+
+  const content: Record<string, unknown> = { text, options };
+  if (stemImageUrl) content.imageUrl = stemImageUrl;
+
+  if (type === 'multiple_mcq') {
+    const answers = parsePipeList(correctRaw);
+    if (!answers.length) throw new Error('correctAnswer must list at least one option (pipe-separated)');
+    for (const a of answers) {
+      if (!options.includes(a)) {
+        throw new Error(`correctAnswer "${a}" must exactly match one of the option columns`);
+      }
+    }
+    return { type, content, correctAnswer: answers };
+  }
+
+  if (!options.includes(correctRaw)) {
+    throw new Error(`correctAnswer "${correctRaw}" must exactly match one of the option columns`);
+  }
+  return { type, content, correctAnswer: correctRaw };
+}
+
+function rowFromRecord(obj: Record<string, string>): ImportRow {
+  return {
+    gradeLevel: Number(obj.gradeLevel),
+    subjectCode: obj.subjectCode ?? '',
+    type: obj.type ?? '',
+    text: obj.text ?? '',
+    option1: obj.option1,
+    option2: obj.option2,
+    option3: obj.option3,
+    option4: obj.option4,
+    option5: obj.option5,
+    option6: obj.option6,
+    options: obj.options,
+    correctAnswer: obj.correctAnswer,
+    stemImageUrl: obj.stemImageUrl,
+  };
+}
+
 questionsRouter.get('/samples/csv', (_req, res) => {
   const csv = stringify(
     [
@@ -68,13 +240,18 @@ questionsRouter.get('/samples/csv', (_req, res) => {
         gradeLevel: 5,
         subjectCode: 'english',
         type: 'single_mcq',
-        difficulty: 'easy',
         text: 'What is a noun?',
-        options: 'A person|A verb|An adjective|An adverb',
-        correctAnswer: 'A person',
+        option1: 'A person, place, or thing',
+        option2: 'An action word',
+        option3: 'A describing word',
+        option4: 'A joining word',
+        option5: '',
+        option6: '',
+        correctAnswer: 'A person, place, or thing',
+        stemImageUrl: '',
       },
     ],
-    { header: true },
+    { header: true, columns: [...SAMPLE_HEADERS] },
   );
   res.setHeader('Content-Type', 'text/csv');
   res.setHeader('Content-Disposition', 'attachment; filename="questions-sample.csv"');
@@ -84,9 +261,156 @@ questionsRouter.get('/samples/csv', (_req, res) => {
 questionsRouter.get('/samples/xlsx', async (_req, res, next) => {
   try {
     const wb = new ExcelJS.Workbook();
+
+    const instructions = wb.addWorksheet('Instructions');
+    instructions.columns = [{ width: 100 }];
+    const instructionLines = [
+      'How to fill the Questions sheet',
+      '',
+      '1. Use the Questions sheet only for data (do not rename columns).',
+      '2. Pick type from the dropdown in the type column.',
+      '3. gradeLevel and subjectCode must match values already set up in LevelUp (e.g. 5 and english).',
+      '4. Put each choice in its own column (option1–option6). Leave unused option cells blank.',
+      '5. correctAnswer rules depend on type (see below). Match option text exactly when required.',
+      '',
+      'Type fill rules',
+      '• single_mcq / image_mcq — Fill ≥2 options. correctAnswer = exact text of the one correct option. Optional stemImageUrl for a question image.',
+      '• multiple_mcq — Fill ≥2 options. correctAnswer = pipe-separated correct option texts (e.g. Red|Blue).',
+      '• true_false — Leave options blank (True/False are filled automatically) or set option1=True, option2=False. correctAnswer = True or False.',
+      '• numerical — Leave options blank. correctAnswer = the number (e.g. 42).',
+      '• short_text / long_text — Leave options blank. correctAnswer = reference answer text.',
+      '• image_selection — Put image URLs in option1–option6 (≥2). Labels become A, B, C… correctAnswer = ids (a|c) or 1-based indexes (1|3).',
+      '',
+      'Delete the sample example rows before importing your own questions (or keep them if they match your grade/subject).',
+      'Import accepts this Excel file (or CSV with the same columns). Legacy pipe-separated "options" column is still accepted if present.',
+    ];
+    instructionLines.forEach((line, i) => {
+      const row = instructions.getRow(i + 1);
+      row.getCell(1).value = line;
+      if (i === 0) row.font = { bold: true, size: 14 };
+      if (line.startsWith('Type fill rules') || line.startsWith('How to fill')) {
+        row.font = { bold: true, size: 12 };
+      }
+    });
+
     const ws = wb.addWorksheet('Questions');
-    ws.addRow(['gradeLevel', 'subjectCode', 'type', 'difficulty', 'text', 'options', 'correctAnswer']);
-    ws.addRow([5, 'english', 'single_mcq', 'easy', 'What is a noun?', 'A person|A verb|An adjective|An adverb', 'A person']);
+    ws.columns = SAMPLE_HEADERS.map((header) => ({
+      header,
+      key: header,
+      width: header === 'text' || header === 'correctAnswer' || header.startsWith('option') ? 28 : 14,
+    }));
+    ws.getRow(1).font = { bold: true };
+    ws.views = [{ state: 'frozen', ySplit: 1 }];
+
+    const examples: Record<(typeof SAMPLE_HEADERS)[number], string | number>[] = [
+      {
+        gradeLevel: 5,
+        subjectCode: 'english',
+        type: 'single_mcq',
+        text: 'What is a noun?',
+        option1: 'A person, place, or thing',
+        option2: 'An action word',
+        option3: 'A describing word',
+        option4: 'A joining word',
+        option5: '',
+        option6: '',
+        correctAnswer: 'A person, place, or thing',
+        stemImageUrl: '',
+      },
+      {
+        gradeLevel: 5,
+        subjectCode: 'english',
+        type: 'multiple_mcq',
+        text: 'Which of these are primary colors? (select all)',
+        option1: 'Red',
+        option2: 'Green',
+        option3: 'Blue',
+        option4: 'Yellow',
+        option5: '',
+        option6: '',
+        correctAnswer: 'Red|Blue|Yellow',
+        stemImageUrl: '',
+      },
+      {
+        gradeLevel: 5,
+        subjectCode: 'english',
+        type: 'true_false',
+        text: 'The sun rises in the east.',
+        option1: '',
+        option2: '',
+        option3: '',
+        option4: '',
+        option5: '',
+        option6: '',
+        correctAnswer: 'True',
+        stemImageUrl: '',
+      },
+      {
+        gradeLevel: 5,
+        subjectCode: 'math',
+        type: 'numerical',
+        text: 'What is 6 × 7?',
+        option1: '',
+        option2: '',
+        option3: '',
+        option4: '',
+        option5: '',
+        option6: '',
+        correctAnswer: '42',
+        stemImageUrl: '',
+      },
+      {
+        gradeLevel: 5,
+        subjectCode: 'english',
+        type: 'short_text',
+        text: 'Name the capital of France.',
+        option1: '',
+        option2: '',
+        option3: '',
+        option4: '',
+        option5: '',
+        option6: '',
+        correctAnswer: 'Paris',
+        stemImageUrl: '',
+      },
+    ];
+    for (const example of examples) {
+      ws.addRow(example);
+    }
+
+    const typesSheet = wb.addWorksheet('Types');
+    typesSheet.state = 'hidden';
+    typesSheet.getCell('A1').value = 'value';
+    typesSheet.getCell('B1').value = 'label';
+    const typeLabels: Record<string, string> = {
+      single_mcq: 'Single choice',
+      multiple_mcq: 'Multiple choice',
+      true_false: 'True / False',
+      numerical: 'Numerical',
+      short_text: 'Short text',
+      long_text: 'Long text',
+      image_mcq: 'Image multiple choice',
+      image_selection: 'Image selection',
+    };
+    QUESTION_TYPE_VALUES.forEach((value, i) => {
+      typesSheet.getCell(`A${i + 2}`).value = value;
+      typesSheet.getCell(`B${i + 2}`).value = typeLabels[value] ?? value;
+    });
+
+    const lastTypeRow = QUESTION_TYPE_VALUES.length + 1;
+    const typeValidation: ExcelJS.DataValidation = {
+      type: 'list',
+      allowBlank: true,
+      formulae: [`Types!$A$2:$A$${lastTypeRow}`],
+      showErrorMessage: true,
+      errorTitle: 'Invalid type',
+      error: 'Select a question type from the list.',
+    };
+    // ExcelJS runtime supports range validations; typings only expose per-cell dataValidation
+    (
+      ws as unknown as { dataValidations: { add: (range: string, v: ExcelJS.DataValidation) => void } }
+    ).dataValidations.add('C2:C1000', typeValidation);
+
     res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
     res.setHeader('Content-Disposition', 'attachment; filename="questions-sample.xlsx"');
     await wb.xlsx.write(res);
@@ -257,54 +581,50 @@ questionsRouter.post('/import', importUpload.single('file'), async (req: AuthedR
     const gradeByLevel = new Map(grades.map((g) => [g.level, g.id]));
     const subjectByCode = new Map(subjects.map((s) => [s.code, s.id]));
 
-    type Row = {
-      gradeLevel: number;
-      subjectCode: string;
-      type: string;
-      difficulty?: string;
-      text: string;
-      options?: string;
-      correctAnswer?: string;
-    };
-    let rows: Row[] = [];
+    let rows: ImportRow[] = [];
     const name = req.file.originalname.toLowerCase();
 
     if (name.endsWith('.csv')) {
-      rows = parse(req.file.buffer, { columns: true, skip_empty_lines: true, trim: true }).map((r: Record<string, string>) => ({
-        gradeLevel: Number(r.gradeLevel),
-        subjectCode: r.subjectCode,
-        type: r.type,
-        difficulty: r.difficulty || 'medium',
-        text: r.text,
-        options: r.options,
-        correctAnswer: r.correctAnswer,
-      }));
+      rows = parse(req.file.buffer, { columns: true, skip_empty_lines: true, trim: true }).map(
+        (r: Record<string, string>) => rowFromRecord(r),
+      );
     } else if (name.endsWith('.xlsx') || name.endsWith('.xls')) {
       const wb = new ExcelJS.Workbook();
       await wb.xlsx.load(Buffer.from(req.file.buffer));
 
-      const ws = wb.worksheets[0];
+      const ws =
+        wb.getWorksheet('Questions') ??
+        wb.worksheets.find((sheet) => {
+          const first = sheet.getRow(1);
+          const headers: string[] = [];
+          first.eachCell((cell, col) => {
+            headers[col] = cellStr(cell.value).toLowerCase();
+          });
+          return headers.includes('gradelevel') && headers.includes('type');
+        }) ??
+        wb.worksheets[0];
+
+      if (!ws) throw new AppError(400, 'No worksheet found in Excel file');
+
       const header: string[] = [];
       ws.eachRow((row, rowNumber) => {
         if (rowNumber === 1) {
           row.eachCell((cell, col) => {
-            header[col] = String(cell.value);
+            header[col] = cellStr(cell.value);
           });
           return;
         }
         const obj: Record<string, string> = {};
+        let hasAny = false;
         row.eachCell((cell, col) => {
-          obj[header[col]] = String(cell.value ?? '');
+          const key = header[col];
+          if (!key) return;
+          const val = cellStr(cell.value);
+          obj[key] = val;
+          if (val) hasAny = true;
         });
-        rows.push({
-          gradeLevel: Number(obj.gradeLevel),
-          subjectCode: obj.subjectCode,
-          type: obj.type,
-          difficulty: obj.difficulty || 'medium',
-          text: obj.text,
-          options: obj.options,
-          correctAnswer: obj.correctAnswer,
-        });
+        if (!hasAny) return;
+        rows.push(rowFromRecord(obj));
       });
     } else {
       throw new AppError(400, 'Only CSV or Excel files are supported');
@@ -317,16 +637,15 @@ questionsRouter.post('/import', importUpload.single('file'), async (req: AuthedR
         const gradeId = gradeByLevel.get(row.gradeLevel);
         const subjectId = subjectByCode.get(row.subjectCode);
         if (!gradeId || !subjectId) throw new Error('Invalid grade or subject');
-        const options = row.options ? row.options.split('|').map((o) => o.trim()).filter(Boolean) : [];
+        const built = buildQuestionFromImportRow(row);
         await prisma.question.create({
           data: {
             schoolId,
             gradeId,
             subjectId,
-            type: row.type as QuestionType,
-            difficulty: (row.difficulty as Difficulty) || 'medium',
-            content: { text: row.text, options },
-            correctAnswer: row.correctAnswer ?? null,
+            type: built.type,
+            content: built.content as object,
+            correctAnswer: built.correctAnswer as object | undefined,
             createdById: req.auth!.sub,
           },
         });
