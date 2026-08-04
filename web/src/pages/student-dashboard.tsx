@@ -1,8 +1,9 @@
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { Link, Navigate, useNavigate } from 'react-router-dom';
+import { Navigate, useNavigate } from 'react-router-dom';
+// import { Link } from 'react-router-dom'; // used by completion screen CTA below
 import {
-  ArrowRight,
+  // ArrowRight, // used by completion screen CTA below
   BookOpenCheck,
   CheckCircle2,
   Clock,
@@ -191,6 +192,7 @@ export function StudentDashboardPage() {
                     {data.completed ? <Badge tone="success">Assessment complete</Badge> : null}
                   </div>
                 </div>
+                {/* Hidden for now — restore when completion screen should be reachable from dashboard
                 {data.completed ? (
                   <div className="mt-5">
                     <Button asChild>
@@ -202,6 +204,7 @@ export function StudentDashboardPage() {
                     </Button>
                   </div>
                 ) : null}
+                */}
               </div>
             </section>
 
