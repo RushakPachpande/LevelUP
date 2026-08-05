@@ -31,6 +31,7 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
+import { BrandLogo } from '@/components/brand-logo';
 import { NotificationBell } from '@/components/notification-bell';
 import { ThemeToggle } from '@/components/theme-toggle';
 import { ConfirmDialog } from '@/components/confirm-dialog';
@@ -98,7 +99,7 @@ export function AdminLayout() {
       <div className="flex min-h-svh items-center justify-center text-sm text-muted-foreground">Loading…</div>
     );
   }
-  if (!user) return <Navigate to="/admin/login" replace />;
+  if (!user || user.role === 'student') return <Navigate to="/admin/login" replace />;
 
   async function confirmLogout() {
     setLoggingOut(true);
@@ -171,10 +172,12 @@ export function AdminLayout() {
   return (
     <div className="min-h-svh md:grid md:grid-cols-[260px_1fr]">
       <aside className="hidden border-r border-border bg-card/90 md:flex md:flex-col">
-        <div className="px-5 py-5">
-          <p className="text-xs font-semibold uppercase tracking-[0.2em] text-primary">LevelUp</p>
-          <h1 className="mt-1 font-display text-xl font-semibold">Admin Panel</h1>
-          <p className="mt-1 truncate text-xs text-muted-foreground">{user.email}</p>
+        <div className="space-y-3 px-5 py-5">
+          <BrandLogo size="chrome" className="max-w-full" />
+          <div className="min-w-0 border-t border-border pt-3">
+            <h1 className="font-display text-xl font-semibold leading-tight">Admin Panel</h1>
+            <p className="mt-1 truncate text-xs text-muted-foreground">{user.email}</p>
+          </div>
         </div>
         <Separator />
         <div className="flex-1 px-3 py-4">
@@ -183,14 +186,17 @@ export function AdminLayout() {
       </aside>
 
       <div className="flex min-h-svh flex-col">
-        <header className="sticky top-0 z-40 flex h-14 items-center justify-between gap-3 border-b border-border bg-card/85 px-4 backdrop-blur md:px-6">
-          <div className="flex items-center gap-2">
-            <Button variant="ghost" size="icon" className="md:hidden" onClick={() => setMobileOpen(true)}>
+        <header className="sticky top-0 z-40 flex h-16 items-center justify-between gap-3 border-b border-border bg-card/85 px-4 backdrop-blur md:px-6">
+          <div className="flex min-w-0 items-center gap-3">
+            <Button variant="ghost" size="icon" className="shrink-0 md:hidden" onClick={() => setMobileOpen(true)}>
               <Menu className="h-5 w-5" />
             </Button>
-            <div>
-              <p className="text-sm font-medium">{current?.label ?? 'Admin'}</p>
-              <p className="hidden text-xs text-muted-foreground sm:block">Manage assessments and students</p>
+            <BrandLogo size="chrome" className="shrink-0 md:hidden" />
+            <div className="min-w-0 border-l border-border pl-3 md:border-l-0 md:pl-0">
+              <p className="truncate text-sm font-medium leading-tight">{current?.label ?? 'Admin'}</p>
+              <p className="mt-0.5 hidden truncate text-xs text-muted-foreground sm:block">
+                Manage assessments and students
+              </p>
             </div>
           </div>
           <div className="flex items-center gap-2">
@@ -261,7 +267,14 @@ export function AdminLayout() {
       <Sheet open={mobileOpen} onOpenChange={setMobileOpen}>
         <SheetContent side="left" className="max-w-xs p-0">
           <SheetHeader>
-            <SheetTitle>LevelUp Admin</SheetTitle>
+            <SheetTitle className="sr-only">Zapienz LevelUP Admin</SheetTitle>
+            <div className="space-y-3">
+              <BrandLogo size="chrome" className="max-w-[220px]" />
+              <div className="min-w-0 border-t border-border pt-3">
+                <p className="font-display text-base font-semibold leading-tight">Admin Panel</p>
+                <p className="mt-1 truncate text-xs text-muted-foreground">{user.email}</p>
+              </div>
+            </div>
           </SheetHeader>
           <SheetBody>
             <NavLinks onNavigate={() => setMobileOpen(false)} />

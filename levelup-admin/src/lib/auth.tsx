@@ -38,7 +38,7 @@ type AuthState = {
 };
 
 const AuthContext = createContext<AuthState | null>(null);
-const STORAGE_KEY = 'levelup.auth';
+const STORAGE_KEY = 'levelup.auth.admin';
 
 function sessionEndedMessage(err: ApiError): string {
   switch (err.code) {
@@ -57,8 +57,17 @@ function sessionEndedMessage(err: ApiError): string {
 
 function load(): { token: string; user: AuthUser } | null {
   try {
+    // Migrate away from the pre-split shared key.
+    localStorage.removeItem('levelup.auth');
+    sessionStorage.removeItem('levelup.auth');
     const raw = sessionStorage.getItem(STORAGE_KEY);
-    return raw ? JSON.parse(raw) : null;
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as { token: string; user: AuthUser };
+    if (!parsed?.token || !parsed?.user || parsed.user.role === 'student') {
+      sessionStorage.removeItem(STORAGE_KEY);
+      return null;
+    }
+    return parsed;
   } catch {
     return null;
   }

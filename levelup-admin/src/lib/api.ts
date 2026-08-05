@@ -1,5 +1,8 @@
 const API_URL = import.meta.env.VITE_API_URL || '';
 
+/** Isolates refresh cookies / bootstrap from the student app on shared localhost. */
+export const AUTH_AUDIENCE = 'admin' as const;
+
 export class ApiError extends Error {
   status: number;
   code?: string;
@@ -33,6 +36,7 @@ type AccessTokenSetter = (token: string | null) => void;
 let getAccessToken: AccessTokenGetter = () => null;
 let setAccessToken: AccessTokenSetter = () => undefined;
 let refreshPromise: Promise<string | null> | null = null;
+let bootstrapPromise: Promise<{ token: string; user: unknown } | null> | null = null;
 
 export function bindAccessToken(
   getter: AccessTokenGetter,
@@ -42,16 +46,21 @@ export function bindAccessToken(
   setAccessToken = setter;
 }
 
+async function postRefresh(): Promise<Response> {
+  return fetch(`${API_URL}/api/auth/refresh`, {
+    method: 'POST',
+    credentials: 'include',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ audience: AUTH_AUDIENCE }),
+  });
+}
+
 async function refreshAccessToken(): Promise<string | null> {
   if (refreshPromise) return refreshPromise;
   refreshPromise = (async () => {
     try {
-      const res = await fetch(`${API_URL}/api/auth/refresh`, {
-        method: 'POST',
-        credentials: 'include',
-        headers: { 'Content-Type': 'application/json' },
-      });
-      if (!res.ok) return null;
+      const res = await postRefresh();
+      if (res.status === 204 || !res.ok) return null;
       const data = (await res.json()) as { token?: string };
       if (data.token) {
         setAccessToken(data.token);
@@ -69,19 +78,24 @@ async function refreshAccessToken(): Promise<string | null> {
 
 /** Try refresh on boot when sessionStorage is empty but refresh cookie may exist. */
 export async function tryBootstrapSession(): Promise<{ token: string; user: unknown } | null> {
-  try {
-    const res = await fetch(`${API_URL}/api/auth/refresh`, {
-      method: 'POST',
-      credentials: 'include',
-      headers: { 'Content-Type': 'application/json' },
-    });
-    if (!res.ok) return null;
-    const data = (await res.json()) as { token?: string; user?: unknown };
-    if (data.token && data.user) return { token: data.token, user: data.user };
-    return null;
-  } catch {
-    return null;
-  }
+  if (bootstrapPromise) return bootstrapPromise;
+  bootstrapPromise = (async () => {
+    try {
+      const res = await postRefresh();
+      // 204 = no cookie / anonymous — expected on a fresh visit.
+      if (res.status === 204 || !res.ok) return null;
+      const data = (await res.json()) as { token?: string; user?: { role?: string } };
+      if (data.token && data.user && data.user.role === 'admin') {
+        return { token: data.token, user: data.user };
+      }
+      return null;
+    } catch {
+      return null;
+    } finally {
+      bootstrapPromise = null;
+    }
+  })();
+  return bootstrapPromise;
 }
 
 export async function api<T>(

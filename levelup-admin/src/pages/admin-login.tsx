@@ -7,6 +7,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { BrandLogo } from '@/components/brand-logo';
 import { ThemeToggle } from '@/components/theme-toggle';
 import { ConfirmDialog } from '@/components/confirm-dialog';
 
@@ -99,7 +100,7 @@ export function AdminLoginPage() {
         <ThemeToggle />
       </div>
       <div className="mb-8 text-center">
-        <p className="text-xs font-semibold uppercase tracking-[0.25em] text-primary">LevelUp</p>
+        <BrandLogo size="hero" className="mx-auto object-center" />
         <h1 className="mt-3 font-display text-4xl font-semibold tracking-tight text-foreground">Admin</h1>
         <p className="mt-2 text-sm text-muted-foreground">Manage students, questions, and assessments.</p>
       </div>

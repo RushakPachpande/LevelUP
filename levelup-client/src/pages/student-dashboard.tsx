@@ -1,16 +1,13 @@
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Navigate, useNavigate } from 'react-router';
-import { ArrowRight, CalendarClock, Clock, LogOut } from 'lucide-react';
+import { ArrowRight, CalendarClock, Clock } from 'lucide-react';
 import { api } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import { progressStatusLabel, progressStatusTone } from '@/lib/labels';
-import { Avatar } from '@/components/ui/avatar';
-import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Skeleton } from '@/components/ui/skeleton';
-import { NotificationBell } from '@/components/notification-bell';
-import { ThemeToggle } from '@/components/theme-toggle';
+import { StudentAppHeader } from '@/components/student-app-header';
 import { ConfirmDialog } from '@/components/confirm-dialog';
 import { RetryBlock } from '@/components/retry-block';
 
@@ -71,36 +68,20 @@ export function StudentDashboardPage() {
         }}
       />
 
-      <header className="sticky top-0 z-40 border-b border-border/80 bg-card/85 backdrop-blur">
-        <div className="mx-auto flex h-14 max-w-5xl items-center justify-between gap-3 px-4 sm:px-6">
-          <div className="min-w-0">
-            <p className="text-[11px] font-semibold uppercase tracking-[0.2em] text-primary">LevelUp</p>
-            <p className="truncate text-sm font-medium">
-              Hi, {user.name}
-              <span className="hidden text-muted-foreground sm:inline">
-                {' '}
-                · {user.grade?.label} · {user.registrationId}
-              </span>
-            </p>
-          </div>
-          <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
-            <ThemeToggle />
-            <NotificationBell />
-            <Avatar name={user.name} size="sm" />
-            <Button variant="outline" size="sm" onClick={() => setLogoutOpen(true)}>
-              <LogOut className="h-4 w-4" />
-              <span className="hidden sm:inline">Log out</span>
-            </Button>
-          </div>
-        </div>
-      </header>
+      <StudentAppHeader name={user.name} onLogoutClick={() => setLogoutOpen(true)} />
 
       <main className="mx-auto max-w-5xl px-4 py-8 sm:px-6 sm:py-10">
         <ConfirmDialog
           open={logoutOpen}
           onOpenChange={setLogoutOpen}
           title="Log out?"
-          description="You can sign back in with your Registration ID. Incomplete subject attempts are discarded if you leave before submitting."
+          description={
+            <>
+              You can sign back in with your Registration ID.
+              <br />
+              Incomplete subject attempts are discarded if you leave before submitting.
+            </>
+          }
           confirmLabel="Log out"
           variant="destructive"
           loading={loggingOut}
@@ -118,6 +99,7 @@ export function StudentDashboardPage() {
         {isLoading ? (
           <div className="space-y-6">
             <Skeleton className="h-24 w-full rounded-xl" />
+            <Skeleton className="h-16 w-48 rounded-lg" />
             <div className="overflow-hidden rounded-xl border border-border">
               <Skeleton className="h-16 w-full rounded-none border-b border-border" />
               <Skeleton className="h-16 w-full rounded-none border-b border-border" />
@@ -135,6 +117,15 @@ export function StudentDashboardPage() {
 
         {data ? (
           <div className="space-y-8">
+            <section className="rounded-xl border border-border bg-card px-5 py-5 shadow-sm sm:px-6 sm:py-6">
+              <p className="font-display text-2xl font-semibold tracking-tight text-foreground sm:text-3xl">
+                Hi, {user.name}
+              </p>
+              <p className="mt-2 text-sm text-muted-foreground sm:text-base">
+                {[user.grade?.label, user.registrationId].filter(Boolean).join(' · ')}
+              </p>
+            </section>
+
             <section className="space-y-2">
               <h1 className="font-display text-3xl font-semibold tracking-tight text-foreground sm:text-4xl">
                 Your assessments

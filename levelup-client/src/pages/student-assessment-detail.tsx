@@ -8,7 +8,6 @@ import {
   Clock,
   Loader2,
   Lock,
-  LogOut,
   Play,
 } from 'lucide-react';
 import { toast } from 'sonner';
@@ -16,12 +15,10 @@ import { api, ApiError } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import { progressStatusLabel, progressStatusTone } from '@/lib/labels';
 import { markQuizEntering } from '@/lib/quiz-session';
-import { Avatar } from '@/components/ui/avatar';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Skeleton } from '@/components/ui/skeleton';
-import { NotificationBell } from '@/components/notification-bell';
-import { ThemeToggle } from '@/components/theme-toggle';
+import { StudentAppHeader } from '@/components/student-app-header';
 import { ConfirmDialog } from '@/components/confirm-dialog';
 import { RetryBlock } from '@/components/retry-block';
 import { cn } from '@/lib/utils';
@@ -95,36 +92,20 @@ export function StudentAssessmentDetailPage() {
         }}
       />
 
-      <header className="sticky top-0 z-40 border-b border-border/80 bg-card/85 backdrop-blur">
-        <div className="mx-auto flex h-14 max-w-5xl items-center justify-between gap-3 px-4 sm:px-6">
-          <div className="min-w-0">
-            <p className="text-[11px] font-semibold uppercase tracking-[0.2em] text-primary">LevelUp</p>
-            <p className="truncate text-sm font-medium">
-              Hi, {user.name}
-              <span className="hidden text-muted-foreground sm:inline">
-                {' '}
-                · {user.grade?.label} · {user.registrationId}
-              </span>
-            </p>
-          </div>
-          <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
-            <ThemeToggle />
-            <NotificationBell />
-            <Avatar name={user.name} size="sm" />
-            <Button variant="outline" size="sm" onClick={() => setLogoutOpen(true)}>
-              <LogOut className="h-4 w-4" />
-              <span className="hidden sm:inline">Log out</span>
-            </Button>
-          </div>
-        </div>
-      </header>
+      <StudentAppHeader name={user.name} onLogoutClick={() => setLogoutOpen(true)} />
 
       <main className="mx-auto max-w-5xl px-4 py-8 sm:px-6 sm:py-10">
         <ConfirmDialog
           open={logoutOpen}
           onOpenChange={setLogoutOpen}
           title="Log out?"
-          description="You can sign back in with your Registration ID. Incomplete subject attempts are discarded if you leave before submitting."
+          description={
+            <>
+              You can sign back in with your Registration ID.
+              <br />
+              Incomplete subject attempts are discarded if you leave before submitting.
+            </>
+          }
           confirmLabel="Log out"
           variant="destructive"
           loading={loggingOut}

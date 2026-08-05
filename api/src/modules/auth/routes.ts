@@ -11,7 +11,6 @@ import { AuthedRequest, requireAuth, requireAdmin } from '../../middleware/auth.
 import { createNotification } from '../../lib/notifications.js';
 import { getDefaultSchoolId } from '../../lib/default-school.js';
 import {
-  REFRESH_COOKIE,
   TRUSTED_DEVICE_COOKIE,
   clearRefreshCookie,
   clearTrustedDeviceCookie,
@@ -21,6 +20,7 @@ import {
   hasActiveAuthSession,
   parseBrowser,
   parseOs,
+  readRefreshCookie,
   revokeFamily,
   revokeSessionById,
   revokeStudentSessions,
@@ -29,6 +29,7 @@ import {
   sessionStatus,
   setRefreshCookie,
   setTrustedDeviceCookie,
+  type RefreshAudience,
 } from '../../lib/auth-sessions.js';
 import { listActiveAssessmentsForStudent } from '../../lib/assessment-access.js';
 import {
@@ -127,7 +128,7 @@ authRouter.post('/student/login', validateBody(studentLoginSchema), async (req, 
       typ: 'student',
     });
 
-    setRefreshCookie(res, rawRefresh);
+    setRefreshCookie(res, rawRefresh, 'student');
 
     res.json({
       token,
@@ -214,7 +215,7 @@ authRouter.post('/admin/login', validateBody(adminLoginSchema), async (req, res,
       typ: 'admin',
     });
 
-    setRefreshCookie(res, rawRefresh);
+    setRefreshCookie(res, rawRefresh, 'admin');
 
     if (rememberDevice && totpVerified) {
       const { rawToken } = await createTrustedDevice({
@@ -242,35 +243,55 @@ authRouter.post('/admin/login', validateBody(adminLoginSchema), async (req, res,
   }
 });
 
-authRouter.post('/refresh', async (req, res, next) => {
+const refreshSchema = z.object({
+  /** Which frontend is refreshing — isolates cookies across localhost ports / shared hosts. */
+  audience: z.enum(['admin', 'student']),
+});
+
+authRouter.post('/refresh', validateBody(refreshSchema), async (req, res, next) => {
   try {
-    const raw = req.cookies?.[REFRESH_COOKIE] as string | undefined;
-    if (!raw) throw new AppError(401, 'Unauthorized', 'REFRESH_MISSING');
+    const { audience } = req.body as z.infer<typeof refreshSchema>;
+    const raw = readRefreshCookie(req.cookies as Record<string, string | undefined>, audience);
+    if (!raw) {
+      // Anonymous boot probe — not an error; avoid red 401 noise in the browser console.
+      return res.status(204).end();
+    }
 
     let rotated: Awaited<ReturnType<typeof rotateRefreshToken>>;
     try {
       rotated = await rotateRefreshToken(raw);
     } catch (e) {
       if (e instanceof Error && e.message === 'REUSE') {
-        clearRefreshCookie(res);
+        clearRefreshCookie(res, audience);
         throw new AppError(401, 'Session compromised. Please sign in again.', 'REFRESH_REUSE');
       }
       throw e;
     }
 
     if (!rotated) {
-      clearRefreshCookie(res);
+      clearRefreshCookie(res, audience);
       throw new AppError(401, 'Session expired. Please sign in again.', 'REFRESH_EXPIRED');
     }
 
     const { session, rawRefresh } = rotated;
-    setRefreshCookie(res, rawRefresh);
+
+    // Reject cross-app cookie use (e.g. leftover student session hitting admin refresh).
+    if (audience === 'admin' && !session.userId) {
+      clearRefreshCookie(res, audience);
+      return res.status(204).end();
+    }
+    if (audience === 'student' && !session.studentId) {
+      clearRefreshCookie(res, audience);
+      return res.status(204).end();
+    }
+
+    setRefreshCookie(res, rawRefresh, audience);
 
     if (session.userId) {
       const user = await prisma.user.findUnique({ where: { id: session.userId } });
       if (!user || !user.isActive) {
         await revokeFamily(session.familyId);
-        clearRefreshCookie(res);
+        clearRefreshCookie(res, audience);
         throw new AppError(401, 'Unauthorized');
       }
       const schoolId = user.schoolId ?? (await getDefaultSchoolId());
@@ -303,7 +324,7 @@ authRouter.post('/refresh', async (req, res, next) => {
       });
       if (!student || !student.isActive) {
         await revokeFamily(session.familyId);
-        clearRefreshCookie(res);
+        clearRefreshCookie(res, audience);
         throw new AppError(401, 'Unauthorized');
       }
       const token = signToken({
@@ -327,7 +348,7 @@ authRouter.post('/refresh', async (req, res, next) => {
       });
     }
 
-    clearRefreshCookie(res);
+    clearRefreshCookie(res, audience);
     throw new AppError(401, 'Unauthorized');
   } catch (err) {
     next(err);
@@ -336,6 +357,7 @@ authRouter.post('/refresh', async (req, res, next) => {
 
 authRouter.post('/logout', requireAuth, async (req: AuthedRequest, res, next) => {
   try {
+    const audience: RefreshAudience = req.auth!.typ === 'student' ? 'student' : 'admin';
     if (req.auth!.sid) {
       await revokeSessionById(req.auth!.sid);
     }
@@ -350,7 +372,7 @@ authRouter.post('/logout', requireAuth, async (req: AuthedRequest, res, next) =>
         data: { sessionVersion: { increment: 1 }, lastLoginAt: null },
       });
     }
-    clearRefreshCookie(res);
+    clearRefreshCookie(res, audience);
     // Trusted device cookie intentionally kept so MFA can be skipped within 24h
     res.json({ ok: true });
   } catch (err) {
@@ -455,7 +477,7 @@ authRouter.delete('/sessions/:id', requireAuth, requireAdmin, async (req: Authed
     if (!session) throw new AppError(404, 'Session not found');
     await revokeSessionById(session.id);
     if (session.id === req.auth!.sid) {
-      clearRefreshCookie(res);
+      clearRefreshCookie(res, 'admin');
     }
     res.json({ ok: true });
   } catch (err) {

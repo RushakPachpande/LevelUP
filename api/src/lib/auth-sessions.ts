@@ -2,8 +2,16 @@ import crypto from 'crypto';
 import type { Response } from 'express';
 import { prisma } from './prisma.js';
 
-export const REFRESH_COOKIE = 'levelup_rt';
+export const REFRESH_COOKIE = 'levelup_rt'; // legacy — cleared on set/logout
+export const REFRESH_COOKIE_ADMIN = 'levelup_rt_admin';
+export const REFRESH_COOKIE_STUDENT = 'levelup_rt_student';
 export const TRUSTED_DEVICE_COOKIE = 'levelup_td';
+
+export type RefreshAudience = 'admin' | 'student';
+
+export function refreshCookieName(audience: RefreshAudience) {
+  return audience === 'admin' ? REFRESH_COOKIE_ADMIN : REFRESH_COOKIE_STUDENT;
+}
 
 const REFRESH_ABS_MS = 7 * 24 * 60 * 60 * 1000;
 const REFRESH_IDLE_MS = 7 * 24 * 60 * 60 * 1000;
@@ -63,8 +71,15 @@ function cookieSecure() {
   return process.env.NODE_ENV === 'production';
 }
 
-export function setRefreshCookie(res: Response, rawToken: string) {
-  res.cookie(REFRESH_COOKIE, rawToken, {
+export function setRefreshCookie(res: Response, rawToken: string, audience: RefreshAudience) {
+  // Drop the pre-split shared cookie so student/admin sessions cannot cross apps on localhost.
+  res.clearCookie(REFRESH_COOKIE, {
+    httpOnly: true,
+    secure: cookieSecure(),
+    sameSite: 'lax',
+    path: '/',
+  });
+  res.cookie(refreshCookieName(audience), rawToken, {
     httpOnly: true,
     secure: cookieSecure(),
     sameSite: 'lax',
@@ -73,13 +88,28 @@ export function setRefreshCookie(res: Response, rawToken: string) {
   });
 }
 
-export function clearRefreshCookie(res: Response) {
-  res.clearCookie(REFRESH_COOKIE, {
+export function clearRefreshCookie(res: Response, audience?: RefreshAudience) {
+  const opts = {
     httpOnly: true,
     secure: cookieSecure(),
-    sameSite: 'lax',
+    sameSite: 'lax' as const,
     path: '/',
-  });
+  };
+  res.clearCookie(REFRESH_COOKIE, opts);
+  if (audience) {
+    res.clearCookie(refreshCookieName(audience), opts);
+  } else {
+    res.clearCookie(REFRESH_COOKIE_ADMIN, opts);
+    res.clearCookie(REFRESH_COOKIE_STUDENT, opts);
+  }
+}
+
+export function readRefreshCookie(
+  cookies: Record<string, string | undefined> | undefined,
+  audience: RefreshAudience,
+): string | undefined {
+  if (!cookies) return undefined;
+  return cookies[refreshCookieName(audience)] || undefined;
 }
 
 export function setTrustedDeviceCookie(res: Response, rawToken: string) {
