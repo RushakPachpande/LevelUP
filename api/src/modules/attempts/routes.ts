@@ -4,7 +4,12 @@ import { prisma } from '../../lib/prisma.js';
 import { AppError } from '../../lib/errors.js';
 import { validateBody } from '../../middleware/validate.js';
 import { AuthedRequest, requireAuth, requireStudent } from '../../middleware/auth.js';
-import { scoreObjective, scoreSubjectiveText, scoreWithOpenRouter } from '../../lib/scoring.js';
+import {
+  applyAiGradingResult,
+  gradeSubjectiveAnswer,
+  scoreObjective,
+  scoreWithOpenRouter,
+} from '../../lib/scoring.js';
 import { env } from '../../config/env.js';
 import { createNotification } from '../../lib/notifications.js';
 import {
@@ -478,9 +483,10 @@ attemptsRouter.post(
 
       if (needsReview && (question.type === 'short_text' || question.type === 'long_text')) {
         const content = question.content as { text?: string };
-        const graded = await scoreSubjectiveText({
+        const graded = await gradeSubjectiveAnswer({
           apiKey: env.OPENROUTER_API_KEY,
           model: env.OPENROUTER_MODEL,
+          questionId: question.id,
           questionText: content.text ?? '',
           questionType: question.type,
           correctAnswer: question.correctAnswer,
@@ -501,11 +507,11 @@ attemptsRouter.post(
           studentAnswer: req.body.answer,
         });
         if (ai) {
-          aiScore = ai.score;
-          aiFeedback = ai.feedback;
-          isCorrect = ai.score >= 0.65;
-          needsReview = ai.score > 0.35 && ai.score < 0.65;
-          if (ai.score <= 0.35) isCorrect = false;
+          const graded = applyAiGradingResult(ai);
+          isCorrect = graded.isCorrect;
+          needsReview = graded.needsReview;
+          aiScore = graded.aiScore;
+          aiFeedback = graded.aiFeedback;
         }
       }
 

@@ -87,11 +87,13 @@ Web: http://localhost:5173
 
 ## Optional: OpenRouter AI scoring (short / long text)
 
-Subjective answers (`short_text` / `long_text`) are graded in this order:
+Subjective answers (`short_text` / `long_text`) are graded as follows:
 
-1. **Local heuristic** — normalized contains / keyword / typo similarity (no API call)
-2. **OpenRouter** — semantic grade when the heuristic is inconclusive
-3. **Score bands** — ≥ 0.65 auto-pass, ≤ 0.35 auto-fail, middle band → admin review queue
+1. **Local heuristic** — only extremely obvious matches (normalized equality, compact form, clear typos, expected keyword contained). Skips the API to save cost.
+2. **OpenRouter (primary)** — when `OPENROUTER_API_KEY` is set, semantic grading by meaning (paraphrases, synonyms, implied concepts). Used for anything the heuristic does not short-circuit.
+3. **Confidence gate** — if AI `confidence >= 0.80`, trust `isCorrect` / `score` automatically; if lower (or the API fails), send to the admin **Subjective review queue**.
+
+Without `OPENROUTER_API_KEY`, clear local matches still auto-pass; everything else stays in the review queue on Reports.
 
 Set in `api/.env` (required for AI auto-grading at scale):
 
@@ -99,8 +101,6 @@ Set in `api/.env` (required for AI auto-grading at scale):
 OPENROUTER_API_KEY=sk-or-...
 OPENROUTER_MODEL=openai/gpt-4o-mini
 ```
-
-Without `OPENROUTER_API_KEY`, clear local matches still auto-pass; everything else stays in the admin **Subjective review queue** on Reports.
 
 ---
 
