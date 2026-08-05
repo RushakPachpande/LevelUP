@@ -1,4 +1,4 @@
-import { useNavigate } from 'react-router-dom';
+import { useNavigate } from 'react-router';
 import { useQuery } from '@tanstack/react-query';
 import { BookOpenCheck, ClipboardList, FileQuestion, Timer, Users } from 'lucide-react';
 import { motion } from 'framer-motion';
