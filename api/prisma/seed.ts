@@ -210,6 +210,8 @@ async function main() {
     8: ['Neha Joshi', 'Kabir Khan', 'Sara Ali'],
   };
 
+  const demoSchoolNames = ['Greenwood Public School', 'Riverside Academy'];
+
   const students = (
     await Promise.all(
       grades.flatMap((grade) =>
@@ -223,6 +225,7 @@ async function main() {
               name,
               email: `${registrationId.toLowerCase()}@demo.school`,
               phone: '9000000000',
+              schoolName: demoSchoolNames[i % demoSchoolNames.length],
             },
           });
         }),

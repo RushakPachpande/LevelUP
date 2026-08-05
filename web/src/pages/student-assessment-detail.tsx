@@ -15,6 +15,7 @@ import { toast } from 'sonner';
 import { api, ApiError } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import { progressStatusLabel, progressStatusTone } from '@/lib/labels';
+import { markQuizEntering } from '@/lib/quiz-session';
 import { Avatar } from '@/components/ui/avatar';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
@@ -73,6 +74,7 @@ export function StudentAssessmentDetailPage() {
       });
       void qc.invalidateQueries({ queryKey: ['student-dashboard', user?.id] });
       void qc.invalidateQueries({ queryKey: ['student-assessment', user?.id, assessmentId] });
+      markQuizEntering(res.attemptId);
       nav(`/student/assessment/${res.attemptId}`);
     } catch (err) {
       toast.error(err instanceof ApiError ? err.message : 'Could not start subject');

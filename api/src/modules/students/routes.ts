@@ -28,11 +28,18 @@ const registrationIdSchema = z
   .max(25, 'Registration ID must be at most 25 characters')
   .regex(REG_ID_PATTERN, REG_ID_HINT);
 
+function normalizeSchoolName(value: string | null | undefined): string | null {
+  if (value == null) return null;
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : null;
+}
+
 const studentSchema = z.object({
   registrationId: registrationIdSchema,
   name: z.string().min(1),
   email: z.string().email().optional().nullable(),
   phone: z.string().optional().nullable(),
+  schoolName: z.string().trim().max(200).optional().nullable(),
   gradeId: z.string().uuid(),
   isActive: z.boolean().optional().default(true),
 });
@@ -40,7 +47,14 @@ const studentSchema = z.object({
 studentsRouter.get('/samples/csv', (_req, res) => {
   const csv = stringify(
     [
-      { registrationId: 'REG1001', name: 'Demo Student', email: 'demo@school.edu', phone: '9999999999', gradeLevel: 5 },
+      {
+        registrationId: 'REG1001',
+        name: 'Demo Student',
+        email: 'demo@school.edu',
+        phone: '9999999999',
+        schoolName: 'Demo High School',
+        gradeLevel: 5,
+      },
     ],
     { header: true },
   );
@@ -58,9 +72,17 @@ studentsRouter.get('/samples/xlsx', async (_req, res, next) => {
       { header: 'name', key: 'name', width: 24 },
       { header: 'email', key: 'email', width: 28 },
       { header: 'phone', key: 'phone', width: 14 },
+      { header: 'schoolName', key: 'schoolName', width: 24 },
       { header: 'gradeLevel', key: 'gradeLevel', width: 12 },
     ];
-    ws.addRow({ registrationId: 'REG1001', name: 'Demo Student', email: 'demo@school.edu', phone: '9999999999', gradeLevel: 5 });
+    ws.addRow({
+      registrationId: 'REG1001',
+      name: 'Demo Student',
+      email: 'demo@school.edu',
+      phone: '9999999999',
+      schoolName: 'Demo High School',
+      gradeLevel: 5,
+    });
     res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
     res.setHeader('Content-Disposition', 'attachment; filename="students-sample.xlsx"');
     await wb.xlsx.write(res);
@@ -72,16 +94,39 @@ studentsRouter.get('/samples/xlsx', async (_req, res, next) => {
 
 studentsRouter.use(requireAuth, requireAdmin);
 
+studentsRouter.get('/school-names', async (req: AuthedRequest, res, next) => {
+  try {
+    const schoolId = req.auth!.schoolId!;
+    const rows = await prisma.student.findMany({
+      where: {
+        schoolId,
+        schoolName: { not: null },
+      },
+      select: { schoolName: true },
+      distinct: ['schoolName'],
+      orderBy: { schoolName: 'asc' },
+    });
+    const schoolNames = rows
+      .map((r) => r.schoolName)
+      .filter((name): name is string => !!name && name.trim().length > 0);
+    res.json({ schoolNames });
+  } catch (err) {
+    next(err);
+  }
+});
+
 studentsRouter.get('/', async (req: AuthedRequest, res, next) => {
   try {
     const schoolId = req.auth!.schoolId!;
     const q = String(req.query.q ?? '').trim();
     const gradeId = req.query.gradeId ? String(req.query.gradeId) : undefined;
+    const schoolName = req.query.schoolName ? String(req.query.schoolName).trim() : undefined;
     const page = Math.max(1, Number(req.query.page) || 1);
     const limit = Math.min(100, Math.max(1, Number(req.query.limit) || 20));
     const where = {
       schoolId,
       ...(gradeId ? { gradeId } : {}),
+      ...(schoolName ? { schoolName } : {}),
       ...(q
         ? {
             OR: [
@@ -121,6 +166,7 @@ studentsRouter.post('/', validateBody(studentSchema), async (req: AuthedRequest,
         name: data.name.trim(),
         email: data.email ?? null,
         phone: data.phone ?? null,
+        schoolName: normalizeSchoolName(data.schoolName),
         gradeId: data.gradeId,
         isActive: data.isActive,
       },
@@ -147,6 +193,7 @@ studentsRouter.patch('/:id', validateBody(studentSchema.partial()), async (req: 
         ...(body.name !== undefined ? { name: body.name.trim() } : {}),
         ...(body.email !== undefined ? { email: body.email } : {}),
         ...(body.phone !== undefined ? { phone: body.phone } : {}),
+        ...(body.schoolName !== undefined ? { schoolName: normalizeSchoolName(body.schoolName) } : {}),
         ...(body.gradeId !== undefined ? { gradeId: body.gradeId } : {}),
         ...(body.isActive !== undefined ? { isActive: body.isActive } : {}),
       },
@@ -177,7 +224,14 @@ studentsRouter.post('/import', upload.single('file'), async (req: AuthedRequest,
     const grades = await prisma.grade.findMany({ where: { schoolId } });
     const gradeByLevel = new Map(grades.map((g) => [g.level, g.id]));
 
-    type Row = { registrationId: string; name: string; email?: string; phone?: string; gradeLevel: number };
+    type Row = {
+      registrationId: string;
+      name: string;
+      email?: string;
+      phone?: string;
+      schoolName?: string;
+      gradeLevel: number;
+    };
     let rows: Row[] = [];
     const name = req.file.originalname.toLowerCase();
 
@@ -187,6 +241,7 @@ studentsRouter.post('/import', upload.single('file'), async (req: AuthedRequest,
         name: r.name,
         email: r.email || undefined,
         phone: r.phone || undefined,
+        schoolName: r.schoolName || undefined,
         gradeLevel: Number(r.gradeLevel),
       }));
     } else if (name.endsWith('.xlsx') || name.endsWith('.xls')) {
@@ -211,6 +266,7 @@ studentsRouter.post('/import', upload.single('file'), async (req: AuthedRequest,
           name: obj.name,
           email: obj.email || undefined,
           phone: obj.phone || undefined,
+          schoolName: obj.schoolName || undefined,
           gradeLevel: Number(obj.gradeLevel),
         });
       });
@@ -228,6 +284,7 @@ studentsRouter.post('/import', upload.single('file'), async (req: AuthedRequest,
         if (!isValidRegistrationId(registrationId)) throw new Error(REG_ID_HINT);
         const gradeId = gradeByLevel.get(row.gradeLevel);
         if (!gradeId) throw new Error(`Unknown gradeLevel ${row.gradeLevel}`);
+        const schoolName = normalizeSchoolName(row.schoolName);
         const existing = await prisma.student.findFirst({
           where: { schoolId, registrationId },
         });
@@ -238,6 +295,7 @@ studentsRouter.post('/import', upload.single('file'), async (req: AuthedRequest,
               name: row.name,
               email: row.email ?? null,
               phone: row.phone ?? null,
+              schoolName,
               gradeId,
             },
           });
@@ -250,6 +308,7 @@ studentsRouter.post('/import', upload.single('file'), async (req: AuthedRequest,
               name: row.name,
               email: row.email ?? null,
               phone: row.phone ?? null,
+              schoolName,
               gradeId,
             },
           });

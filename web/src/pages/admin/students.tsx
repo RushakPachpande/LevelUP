@@ -60,6 +60,7 @@ type Student = {
   name: string;
   email?: string | null;
   phone?: string | null;
+  schoolName?: string | null;
   isActive: boolean;
   gradeId: string;
   grade: { id: string; label: string };
@@ -70,6 +71,7 @@ type StudentForm = {
   name: string;
   email: string;
   phone: string;
+  schoolName: string;
   gradeId: string;
   isActive: boolean;
 };
@@ -79,6 +81,7 @@ const emptyForm: StudentForm = {
   name: '',
   email: '',
   phone: '',
+  schoolName: '',
   gradeId: '',
   isActive: true,
 };
@@ -92,6 +95,7 @@ export function StudentsPage() {
   const debouncedQ = useDebounce(q, 400);
   const searchQ = debouncedQ.trim();
   const [gradeFilter, setGradeFilter] = useState<string>('all');
+  const [schoolFilter, setSchoolFilter] = useState<string>('all');
   const [page, setPage] = useState(1);
   const [limit, setLimit] = useState(20);
 
@@ -117,8 +121,14 @@ export function StudentsPage() {
     [grades.data?.grades],
   );
 
+  const schoolNames = useQuery({
+    queryKey: ['student-school-names'],
+    enabled: !!token,
+    queryFn: () => api<{ schoolNames: string[] }>('/api/students/school-names', { token }),
+  });
+
   const students = useQuery({
-    queryKey: ['students', searchQ, gradeFilter, page, limit],
+    queryKey: ['students', searchQ, gradeFilter, schoolFilter, page, limit],
     enabled: !!token,
     placeholderData: keepPreviousData,
     queryFn: () => {
@@ -128,6 +138,7 @@ export function StudentsPage() {
       });
       if (searchQ) params.set('q', searchQ);
       if (gradeFilter !== 'all') params.set('gradeId', gradeFilter);
+      if (schoolFilter !== 'all') params.set('schoolName', schoolFilter);
       return api<{ students: Student[]; total: number; page: number; limit: number }>(
         `/api/students?${params}`,
         { token },
@@ -145,6 +156,7 @@ export function StudentsPage() {
           name: form.name.trim(),
           email: form.email.trim() || null,
           phone: form.phone.trim() || null,
+          schoolName: form.schoolName.trim() || null,
           gradeId: form.gradeId,
           isActive: true,
         }),
@@ -152,6 +164,7 @@ export function StudentsPage() {
     onSuccess: () => {
       toast.success('Student created');
       qc.invalidateQueries({ queryKey: ['students'] });
+      qc.invalidateQueries({ queryKey: ['student-school-names'] });
       closeCreate();
     },
     onError: (e: Error) => toast.error(e.message || 'Create failed'),
@@ -167,6 +180,7 @@ export function StudentsPage() {
           name: form.name.trim(),
           email: form.email.trim() || null,
           phone: form.phone.trim() || null,
+          schoolName: form.schoolName.trim() || null,
           gradeId: form.gradeId,
           isActive: form.isActive,
         }),
@@ -174,6 +188,7 @@ export function StudentsPage() {
     onSuccess: () => {
       toast.success('Student updated');
       qc.invalidateQueries({ queryKey: ['students'] });
+      qc.invalidateQueries({ queryKey: ['student-school-names'] });
       setEditTarget(null);
       setForm(emptyForm);
     },
@@ -199,6 +214,7 @@ export function StudentsPage() {
     setForm({
       ...emptyForm,
       gradeId: gradeFilter !== 'all' ? gradeFilter : activeGrades[0]?.id ?? '',
+      schoolName: schoolFilter !== 'all' ? schoolFilter : '',
     });
     setCreateOpen(true);
   }
@@ -210,6 +226,7 @@ export function StudentsPage() {
       name: s.name,
       email: s.email ?? '',
       phone: s.phone ?? '',
+      schoolName: s.schoolName ?? '',
       gradeId: s.gradeId || s.grade.id,
       isActive: s.isActive,
     });
@@ -247,6 +264,7 @@ export function StudentsPage() {
         `Imported: ${data.created} created, ${data.updated} updated${errCount ? ` (${errCount} row errors)` : ''}`,
       );
       qc.invalidateQueries({ queryKey: ['students'] });
+      qc.invalidateQueries({ queryKey: ['student-school-names'] });
     } catch (e) {
       toast.error(e instanceof Error ? e.message : 'Import failed');
     } finally {
@@ -274,6 +292,17 @@ export function StudentsPage() {
         key: 'grade',
         header: 'Grade',
         cell: (s) => <Badge variant="secondary">{s.grade.label}</Badge>,
+      },
+      {
+        key: 'school',
+        header: 'School',
+        className: 'hidden lg:table-cell',
+        cell: (s) =>
+          s.schoolName ? (
+            <span className="truncate text-sm">{s.schoolName}</span>
+          ) : (
+            <span className="text-muted-foreground">—</span>
+          ),
       },
       {
         key: 'contact',
@@ -446,6 +475,27 @@ export function StudentsPage() {
             </SelectGroup>
           </SelectContent>
         </Select>
+        <Select
+          value={schoolFilter}
+          onValueChange={(v) => {
+            setSchoolFilter(v);
+            setPage(1);
+          }}
+        >
+          <SelectTrigger className="w-full shrink-0 sm:w-52">
+            <SelectValue placeholder="All schools" />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectGroup>
+              <SelectItem value="all">All schools</SelectItem>
+              {(schoolNames.data?.schoolNames ?? []).map((name) => (
+                <SelectItem key={name} value={name}>
+                  {name}
+                </SelectItem>
+              ))}
+            </SelectGroup>
+          </SelectContent>
+        </Select>
       </div>
 
       {students.isError ? (
@@ -460,12 +510,12 @@ export function StudentsPage() {
           loading={students.isPending}
           emptyTitle="No students found"
           emptyDescription={
-            q || gradeFilter !== 'all'
-              ? 'Try a different search or clear the grade filter.'
+            q || gradeFilter !== 'all' || schoolFilter !== 'all'
+              ? 'Try a different search or clear the filters.'
               : 'Add a student or import a CSV/Excel file to get started.'
           }
           emptyAction={
-            !q && gradeFilter === 'all' ? (
+            !q && gradeFilter === 'all' && schoolFilter === 'all' ? (
               <Button onClick={openCreate}>
                 <Plus className="h-4 w-4" />
                 Add student
@@ -554,6 +604,16 @@ export function StudentsPage() {
                   onChange={(e) => setForm({ ...form, phone: e.target.value })}
                 />
               </div>
+            </div>
+            <div className="space-y-2">
+              <Label htmlFor="edit-school">School</Label>
+              <Input
+                id="edit-school"
+                value={form.schoolName}
+                onChange={(e) => setForm({ ...form, schoolName: e.target.value })}
+                placeholder="Optional"
+                maxLength={200}
+              />
             </div>
             <div className="space-y-2">
               <Label>Grade</Label>
@@ -663,6 +723,17 @@ export function StudentsPage() {
                     placeholder="Optional"
                   />
                 </div>
+              </div>
+
+              <div className="flex flex-col gap-2">
+                <Label htmlFor="student-school">School</Label>
+                <Input
+                  id="student-school"
+                  value={form.schoolName}
+                  onChange={(e) => setForm({ ...form, schoolName: e.target.value })}
+                  placeholder="Optional"
+                  maxLength={200}
+                />
               </div>
 
               <div className="flex flex-col gap-2">

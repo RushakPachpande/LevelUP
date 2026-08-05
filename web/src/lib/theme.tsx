@@ -38,7 +38,7 @@ function loadTheme(): ThemeMode {
   } catch {
     /* ignore */
   }
-  return 'system';
+  return 'light';
 }
 
 export function ThemeProvider({ children }: { children: ReactNode }) {

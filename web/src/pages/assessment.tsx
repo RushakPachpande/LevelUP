@@ -5,6 +5,12 @@ import { motion } from 'framer-motion';
 import { api } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import { resolveMediaUrl } from '@/lib/media';
+import {
+  clearQuizSession,
+  isQuizPageReload,
+  promoteQuizSession,
+  quizSessionKey,
+} from '@/lib/quiz-session';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
@@ -59,11 +65,6 @@ function timerTone(remainingMs: number | null) {
   return { className: 'bg-card border-border', pulse: false, strong: false };
 }
 
-function isBrowserReload() {
-  const nav = performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming | undefined;
-  return nav?.type === 'reload';
-}
-
 export function AssessmentPage() {
   const { attemptId } = useParams();
   const { token, user } = useAuth();
@@ -113,17 +114,27 @@ export function AssessmentPage() {
 
   const leaveOnServerExpiry = () => {
     const assessmentId = data?.attempt?.assessmentId;
+    if (attemptId) clearQuizSession(attemptId);
     invalidateStudentQueries(assessmentId);
     nav(subjectCompletePath(assessmentId));
   };
 
-  // Browser reload = exit: discard incomplete attempt and return to dashboard
+  // Browser reload on the quiz page = exit (not reload on other pages earlier in the session).
   useEffect(() => {
     if (!attemptId || !token || user?.role !== 'student') return;
     if (reloadHandled.current) return;
-    if (!isBrowserReload()) return;
+
+    const status = sessionStorage.getItem(quizSessionKey(attemptId));
+    if (status === 'entering') {
+      promoteQuizSession(attemptId);
+      return;
+    }
+
+    if (!isQuizPageReload(attemptId)) return;
+
     reloadHandled.current = true;
     setReloadExit(true);
+    clearQuizSession(attemptId);
 
     void api<{ discarded?: boolean; expired?: boolean; assessmentId?: string }>(
       `/api/attempts/${attemptId}/discard`,
@@ -208,6 +219,7 @@ export function AssessmentPage() {
     onSuccess: async (res) => {
       if (res.expired || res.subjectComplete) {
         const assessmentId = data?.attempt?.assessmentId;
+        if (attemptId) clearQuizSession(attemptId);
         invalidateStudentQueries(assessmentId);
         nav(subjectCompletePath(assessmentId));
         return;

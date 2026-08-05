@@ -191,6 +191,7 @@ model Student {
   name           String
   email          String?
   phone          String?
+  schoolName     String?                 @map("school_name")
   gradeId        String                  @map("grade_id")
   isActive       Boolean                 @default(true) @map("is_active")
   status         StudentAssessmentStatus @default(not_started)
@@ -208,6 +209,7 @@ model Student {
   @@unique([schoolId, registrationId])
   @@index([schoolId, gradeId])
   @@index([schoolId, name])
+  @@index([schoolId, schoolName])
   @@map("students")
 }
 
