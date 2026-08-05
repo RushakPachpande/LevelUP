@@ -1,11 +1,14 @@
 # How to Run LevelUp (standalone apps)
 
-LevelUp is **two separate apps** — not an npm workspace:
+LevelUp is **three separate apps** — not an npm workspace:
 
 | App | Path | Stack |
 |-----|------|--------|
 | API | `api/` | Express + Prisma + Postgres |
-| Web | `web/` | Vite + React + Tailwind |
+| Student frontend | `levelup-client/` | Vite + React + Tailwind |
+| Admin frontend | `levelup-admin/` | Vite + React + Tailwind |
+
+Both frontends are presentation layers only — all business logic, scoring, permissions and data access live in the API.
 
 `reference-apps/` is read-only reference only. Do not edit it.
 
@@ -70,18 +73,28 @@ Never edit applied migration SQL in place.
 
 ---
 
-## 3. Web
+## 3. Frontends
+
+Run each in its own terminal.
 
 ```bash
-cd web
+cd levelup-client
 cp .env.example .env
 npm install
 npm run dev
 ```
 
-Web: http://localhost:5173
+```bash
+cd levelup-admin
+cp .env.example .env
+npm install
+npm run dev
+```
 
-`VITE_API_URL` must point at the API (default `http://localhost:3000`). For static hosting later (Netlify/Vercel/S3), set this to your VPS API URL.
+- Student: http://localhost:5173
+- Admin: http://localhost:5174
+
+Leave `VITE_API_URL` empty in local dev to use the Vite proxy (same-origin refresh cookies). In production set it to the API origin, and list both frontend origins in the API's `CORS_ORIGIN`.
 
 ---
 
@@ -106,9 +119,10 @@ OPENROUTER_MODEL=openai/gpt-4o-mini
 
 ## Production hosting
 
-See [docs/PRODUCTION-HOSTING.md](docs/PRODUCTION-HOSTING.md) for same-VPS deploy with existing nginx:
+See [docs/_archive/PRODUCTION-HOSTING.md](docs/_archive/PRODUCTION-HOSTING.md) for same-VPS deploy with existing nginx, and [deploy/nginx/levelup.conf.example](deploy/nginx/levelup.conf.example) for both SPA server blocks:
 
-- Frontend: `levelup.yourdomain.com` (static build)
+- Student frontend: `levelup.yourdomain.com` (static build of `levelup-client/dist`)
+- Admin frontend: `admin.levelup.yourdomain.com` (static build of `levelup-admin/dist`)
 - API: `api.levelup.yourdomain.com` → Node on `127.0.0.1` via systemd
 
 Local Compose remains **db only** (`docker compose up -d db`). Uploads stay local (`STORAGE_PROVIDER=local`) unless you implement S3 later.
@@ -117,4 +131,4 @@ Local Compose remains **db only** (`docker compose up -d db`). Uploads stay loca
 
 ## Removing old Nest monorepo
 
-The previous `apps/`, `packages/`, and root workspaces setup is obsolete. Prefer `api/` and `web/` only.
+The previous `apps/`, `packages/`, and root workspaces setup is obsolete. Prefer `api/`, `levelup-client/` and `levelup-admin/` only.

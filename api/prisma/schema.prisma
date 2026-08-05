@@ -154,6 +154,8 @@ model AuthSession {
   lastUsedAt        DateTime? @map("last_used_at")
   ipAddress         String?   @map("ip_address")
   userAgent         String?   @map("user_agent")
+  browser           String?
+  os                String?
   label             String?
   createdAt         DateTime  @default(now()) @map("created_at")
 

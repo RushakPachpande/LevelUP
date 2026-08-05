@@ -19,11 +19,14 @@ import {
   createTrustedDevice,
   findValidTrustedDevice,
   hasActiveAuthSession,
+  parseBrowser,
+  parseOs,
   revokeFamily,
   revokeSessionById,
   revokeStudentSessions,
   revokeUserSessions,
   rotateRefreshToken,
+  sessionStatus,
   setRefreshCookie,
   setTrustedDeviceCookie,
 } from '../../lib/auth-sessions.js';
@@ -407,18 +410,35 @@ authRouter.get('/sessions', requireAuth, requireAdmin, async (req: AuthedRequest
       orderBy: { lastUsedAt: 'desc' },
       select: {
         id: true,
+        userId: true,
         familyId: true,
         label: true,
+        browser: true,
+        os: true,
         ipAddress: true,
         userAgent: true,
         lastUsedAt: true,
         createdAt: true,
+        expiresAt: true,
+        revokedAt: true,
+        replacedById: true,
         absoluteExpiresAt: true,
       },
     });
     res.json({
-      sessions: sessions.map(({ familyId, ...s }) => ({
+      sessions: sessions.map(({ familyId, revokedAt, replacedById, expiresAt, ...s }) => ({
         ...s,
+        role: 'admin' as const,
+        browser: s.browser ?? parseBrowser(s.userAgent),
+        os: s.os ?? parseOs(s.userAgent),
+        loginTime: s.createdAt,
+        lastActivity: s.lastUsedAt,
+        status: sessionStatus({
+          revokedAt,
+          replacedById,
+          expiresAt,
+          absoluteExpiresAt: s.absoluteExpiresAt,
+        }),
         current: Boolean(currentFamilyId && familyId === currentFamilyId),
       })),
     });

@@ -2,6 +2,7 @@ import { NextFunction, Request, Response } from 'express';
 import { verifyToken, JwtPayload, JwtRole } from '../lib/jwt.js';
 import { prisma } from '../lib/prisma.js';
 import { AppError } from '../lib/errors.js';
+import { sessionStatus, touchSessionActivity } from '../lib/auth-sessions.js';
 
 export type AuthedRequest = Request & {
   auth?: JwtPayload;
@@ -21,13 +22,17 @@ export async function requireAuth(req: AuthedRequest, _res: Response, next: Next
     }
 
     const session = await prisma.authSession.findUnique({ where: { id: payload.sid } });
-    if (!session || session.absoluteExpiresAt <= new Date()) {
-      throw new AppError(401, 'Session expired. Please sign in again.', 'SESSION_REVOKED');
+    if (!session) {
+      throw new AppError(401, 'Session expired. Please sign in again.', 'SESSION_EXPIRED');
     }
     // Rotated refresh marks old row revoked+replaced; access JWT may still be valid until its short TTL.
     // True logout/revoke sets revokedAt without replacedById.
-    if (session.revokedAt && !session.replacedById) {
-      throw new AppError(401, 'Session expired. Please sign in again.', 'SESSION_REVOKED');
+    const status = sessionStatus(session);
+    if (status === 'REVOKED') {
+      throw new AppError(401, 'Session ended. Please sign in again.', 'SESSION_REVOKED');
+    }
+    if (status === 'EXPIRED') {
+      throw new AppError(401, 'Session expired. Please sign in again.', 'SESSION_EXPIRED');
     }
 
     if (payload.typ === 'student') {
@@ -55,6 +60,8 @@ export async function requireAuth(req: AuthedRequest, _res: Response, next: Next
         throw new AppError(401, 'Unauthorized', 'SESSION_INVALID');
       }
     }
+
+    await touchSessionActivity(session);
 
     req.auth = payload;
     next();

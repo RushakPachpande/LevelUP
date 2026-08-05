@@ -17,22 +17,46 @@ export function createOpaqueToken() {
   return crypto.randomBytes(32).toString('base64url');
 }
 
-export function deviceLabel(userAgent?: string | null) {
+export function parseBrowser(userAgent?: string | null) {
   const ua = userAgent || '';
-  let browser = 'Browser';
-  if (/Edg\//i.test(ua)) browser = 'Edge';
-  else if (/Chrome\//i.test(ua) && !/Edg\//i.test(ua)) browser = 'Chrome';
-  else if (/Firefox\//i.test(ua)) browser = 'Firefox';
-  else if (/Safari\//i.test(ua) && !/Chrome\//i.test(ua)) browser = 'Safari';
+  if (/Edg\//i.test(ua)) return 'Edge';
+  if (/Chrome\//i.test(ua)) return 'Chrome';
+  if (/Firefox\//i.test(ua)) return 'Firefox';
+  if (/Safari\//i.test(ua)) return 'Safari';
+  return 'Browser';
+}
 
-  let os = 'Unknown OS';
-  if (/Windows/i.test(ua)) os = 'Windows';
-  else if (/Mac OS X|Macintosh/i.test(ua)) os = 'macOS';
-  else if (/Android/i.test(ua)) os = 'Android';
-  else if (/iPhone|iPad/i.test(ua)) os = 'iOS';
-  else if (/Linux/i.test(ua)) os = 'Linux';
+export function parseOs(userAgent?: string | null) {
+  const ua = userAgent || '';
+  if (/Windows/i.test(ua)) return 'Windows';
+  if (/Mac OS X|Macintosh/i.test(ua)) return 'macOS';
+  if (/Android/i.test(ua)) return 'Android';
+  if (/iPhone|iPad/i.test(ua)) return 'iOS';
+  if (/Linux/i.test(ua)) return 'Linux';
+  return 'Unknown OS';
+}
 
-  return `${browser} on ${os}`;
+export function deviceLabel(userAgent?: string | null) {
+  return `${parseBrowser(userAgent)} on ${parseOs(userAgent)}`;
+}
+
+export type SessionStatus = 'ACTIVE' | 'REVOKED' | 'EXPIRED';
+
+type SessionStatusRow = {
+  revokedAt: Date | null;
+  replacedById?: string | null;
+  expiresAt: Date;
+  absoluteExpiresAt: Date;
+};
+
+/**
+ * Rotation marks the old row revoked with `replacedById`; that is a superseded row,
+ * not a user-visible revoke, so it reports the status of the lifetime it belongs to.
+ */
+export function sessionStatus(row: SessionStatusRow, now = new Date()): SessionStatus {
+  if (row.revokedAt && !row.replacedById) return 'REVOKED';
+  if (row.absoluteExpiresAt <= now || row.expiresAt <= now) return 'EXPIRED';
+  return 'ACTIVE';
 }
 
 function cookieSecure() {
@@ -98,6 +122,8 @@ export async function createAuthSession(input: CreateSessionInput) {
       lastUsedAt: now,
       ipAddress: input.ipAddress ?? null,
       userAgent: input.userAgent ?? null,
+      browser: parseBrowser(input.userAgent),
+      os: parseOs(input.userAgent),
       label: deviceLabel(input.userAgent),
     },
   });
@@ -130,6 +156,20 @@ export async function hasActiveAuthSession(opts: { studentId?: string; userId?: 
     },
   });
   return count > 0;
+}
+
+const ACTIVITY_TOUCH_MS = 60_000;
+
+/** Refresh `lastUsedAt` at most once per minute so session activity stays useful without a write per request. */
+export async function touchSessionActivity(session: { id: string; lastUsedAt: Date | null }) {
+  const now = new Date();
+  if (session.lastUsedAt && now.getTime() - session.lastUsedAt.getTime() < ACTIVITY_TOUCH_MS) {
+    return;
+  }
+  await prisma.authSession.updateMany({
+    where: { id: session.id, revokedAt: null },
+    data: { lastUsedAt: now },
+  });
 }
 
 export async function revokeSessionById(id: string) {
@@ -181,6 +221,8 @@ export async function rotateRefreshToken(rawRefresh: string) {
       lastUsedAt: now,
       ipAddress: existing.ipAddress,
       userAgent: existing.userAgent,
+      browser: existing.browser,
+      os: existing.os,
       label: existing.label,
     },
   });

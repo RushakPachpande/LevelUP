@@ -16,8 +16,8 @@ services:
       timeout: 5s
       retries: 10
 
-  # Future: api and web services for production Docker.
-  # Local-first workflow runs api/ and web/ on the host with Node 24.
+  # Future: api and frontend services for production Docker.
+  # Local-first workflow runs api/, levelup-client/ and levelup-admin/ on the host with Node 24.
 
 volumes:
   pgdata:

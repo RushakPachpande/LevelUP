@@ -1,7 +1,7 @@
 {
   "name": "levelup",
   "private": true,
-  "description": "Root helpers only. Install and run api/ and web/ separately — no npm workspaces.",
+  "description": "Root helpers only. Install and run api/, levelup-client/ and levelup-admin/ separately — no npm workspaces.",
   "scripts": {
     "db:up": "docker compose up -d db",
     "db:down": "docker compose down"

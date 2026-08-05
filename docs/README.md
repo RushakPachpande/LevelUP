@@ -56,12 +56,15 @@ Useful archival inputs absorbed into this suite:
 
 ```
 LevelUP/
-  api/          Express + Prisma API (port 3000)
-  web/          Vite + React SPA (port 5173)
-  deploy/       nginx + systemd examples
+  api/              Express + Prisma API (port 3000)
+  levelup-client/   Vite + React student SPA (port 5173)
+  levelup-admin/    Vite + React admin SPA (port 5174)
+  deploy/           nginx + systemd examples
   docker-compose.yml   Postgres 16 only
   reference-apps/      Legacy reference only — not runtime
 ```
+
+The frontend was split out of the former single `web/` SPA. Documents in this suite that still say `web/` describe the same code, now living in `levelup-client/` (student pages) or `levelup-admin/` (admin pages).
 
 ## Document quality rules
 

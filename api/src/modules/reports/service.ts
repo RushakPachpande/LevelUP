@@ -575,10 +575,16 @@ const FIXED_EXPORT_COLUMNS: ExportColumn[] = [
   { header: 'Student Name', key: 'studentName', width: 20 },
   { header: 'Email', key: 'email', width: 24 },
   { header: 'Phone', key: 'phone', width: 14 },
+  { header: 'School', key: 'school', width: 24 },
   { header: 'Grade', key: 'grade', width: 12 },
+  { header: 'Subject', key: 'subject', width: 18 },
   { header: 'Assessment', key: 'assessment', width: 22 },
-  { header: 'Started At', key: 'startedAt', width: 22 },
-  { header: 'Ended At', key: 'endedAt', width: 22 },
+  { header: 'Started At (IST)', key: 'startedAt', width: 22 },
+  { header: 'Ended At (IST)', key: 'endedAt', width: 22 },
+  { header: 'Total Duration', key: 'duration', width: 14 },
+  { header: 'Browser', key: 'browser', width: 14 },
+  { header: 'Device', key: 'device', width: 16 },
+  { header: 'IP Address', key: 'ipAddress', width: 16 },
   { header: 'Auto Submitted', key: 'autoSubmitted', width: 14 },
   { header: 'Score', key: 'score', width: 10 },
   { header: 'Max Score', key: 'maxScore', width: 12 },
@@ -586,17 +592,60 @@ const FIXED_EXPORT_COLUMNS: ExportColumn[] = [
   { header: 'Result', key: 'result', width: 10 },
 ];
 
-const STEM_MAX = 40;
+const IST_FORMATTER = new Intl.DateTimeFormat('en-CA', {
+  timeZone: 'Asia/Kolkata',
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+  hour: '2-digit',
+  minute: '2-digit',
+  second: '2-digit',
+  hour12: false,
+});
 
-function truncateStem(text: string): string {
-  const t = text.replace(/\s+/g, ' ').trim();
-  if (t.length <= STEM_MAX) return t;
-  return `${t.slice(0, STEM_MAX - 1)}…`;
+/** `YYYY-MM-DD HH:MM:SS` in IST so Excel columns stay sortable. */
+function formatIst(date: Date | null | undefined): string {
+  if (!date) return '';
+  const parts = Object.fromEntries(
+    IST_FORMATTER.formatToParts(date).map((p) => [p.type, p.value]),
+  ) as Record<string, string>;
+  const hour = parts.hour === '24' ? '00' : parts.hour;
+  return `${parts.year}-${parts.month}-${parts.day} ${hour}:${parts.minute}:${parts.second}`;
 }
 
-function correctnessLabel(isCorrect: boolean | null): string {
-  if (isCorrect === true) return 'Correct';
-  if (isCorrect === false) return 'Incorrect';
+function formatDuration(ms: number | null): string {
+  if (ms == null || ms < 0) return '';
+  const total = Math.round(ms / 1000);
+  const h = Math.floor(total / 3600);
+  const m = Math.floor((total % 3600) / 60);
+  const s = total % 60;
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${pad(h)}:${pad(m)}:${pad(s)}`;
+}
+
+/** Flatten stored answer / correctAnswer JSON into a single readable cell value. */
+function formatAnswerValue(value: unknown): string {
+  if (value == null) return '';
+  if (Array.isArray(value)) return value.map((v) => formatAnswerValue(v)).filter(Boolean).join(', ');
+  if (typeof value === 'object') {
+    const obj = value as Record<string, unknown>;
+    const candidate = obj.text ?? obj.value ?? obj.label ?? obj.answer ?? obj.url;
+    if (candidate != null) return formatAnswerValue(candidate);
+    return JSON.stringify(value);
+  }
+  if (typeof value === 'boolean') return value ? 'True' : 'False';
+  return String(value);
+}
+
+function questionText(content: unknown): string {
+  const text = (content as { text?: string } | null)?.text ?? '';
+  return text.replace(/\s+/g, ' ').trim();
+}
+
+function firstNonEmpty(values: (string | null | undefined)[]): string {
+  for (const v of values) {
+    if (v && v.trim()) return v.trim();
+  }
   return '';
 }
 
@@ -697,15 +746,21 @@ type ExportAttemptRow = {
     name: string;
     email: string | null;
     phone: string | null;
+    schoolName: string | null;
     grade: { label: string };
+    school: { name: string };
   };
   subject: { id: string; name: string };
   assessment: { name: string; passingScore: number };
   responses: {
     questionId: string;
+    answer: unknown;
     isCorrect: boolean | null;
     timeSpentMs: number;
-    question: { id: string; content: unknown };
+    browser: string | null;
+    device: string | null;
+    ipAddress: string | null;
+    question: { id: string; content: unknown; correctAnswer: unknown };
   }[];
 };
 
@@ -735,7 +790,9 @@ async function loadExportAttempts(
           name: true,
           email: true,
           phone: true,
+          schoolName: true,
           grade: { select: { label: true } },
+          school: { select: { name: true } },
         },
       },
       subject: { select: { id: true, name: true } },
@@ -743,9 +800,13 @@ async function loadExportAttempts(
       responses: {
         select: {
           questionId: true,
+          answer: true,
           isCorrect: true,
           timeSpentMs: true,
-          question: { select: { id: true, content: true } },
+          browser: true,
+          device: true,
+          ipAddress: true,
+          question: { select: { id: true, content: true, correctAnswer: true } },
         },
       },
     },
@@ -759,8 +820,18 @@ function buildSubjectSheetSpec(subjectAttempts: ExportAttemptRow[]): {
   questionIds: string[];
 } {
   const questionIds: string[] = [];
-  const stemById = new Map<string, string>();
+  const textById = new Map<string, string>();
+  const correctById = new Map<string, string>();
   const seen = new Set<string>();
+
+  const rememberQuestion = (r: ExportAttemptRow['responses'][number]) => {
+    if (!textById.has(r.questionId)) {
+      textById.set(r.questionId, questionText(r.question.content) || r.questionId);
+    }
+    if (!correctById.has(r.questionId)) {
+      correctById.set(r.questionId, formatAnswerValue(r.question.correctAnswer));
+    }
+  };
 
   for (const a of subjectAttempts) {
     const order =
@@ -770,33 +841,27 @@ function buildSubjectSheetSpec(subjectAttempts: ExportAttemptRow[]): {
       seen.add(qid);
       questionIds.push(qid);
     }
-    for (const r of a.responses) {
-      if (!stemById.has(r.questionId)) {
-        const text = (r.question.content as { text?: string })?.text ?? '';
-        stemById.set(r.questionId, text || r.questionId);
-      }
-    }
+    for (const r of a.responses) rememberQuestion(r);
   }
 
   for (const a of subjectAttempts) {
     for (const r of a.responses) {
-      if (seen.has(r.questionId)) continue;
-      seen.add(r.questionId);
-      questionIds.push(r.questionId);
-      if (!stemById.has(r.questionId)) {
-        const text = (r.question.content as { text?: string })?.text ?? '';
-        stemById.set(r.questionId, text || r.questionId);
+      if (!seen.has(r.questionId)) {
+        seen.add(r.questionId);
+        questionIds.push(r.questionId);
       }
+      rememberQuestion(r);
     }
   }
 
   const questionColumns: ExportColumn[] = [];
   questionIds.forEach((qid, i) => {
     const n = i + 1;
-    const stem = truncateStem(stemById.get(qid) ?? `Question ${n}`);
     questionColumns.push(
-      { header: `Q${n}: ${stem}`, key: `q_${qid}_result`, width: 24 },
-      { header: `Q${n} Time (s)`, key: `q_${qid}_time`, width: 12 },
+      { header: `Q${n} Question Text`, key: `q_${qid}_text`, width: 40 },
+      { header: `Q${n} Student Answer`, key: `q_${qid}_answer`, width: 24 },
+      { header: `Q${n} Correct Answer`, key: `q_${qid}_correct`, width: 24 },
+      { header: `Q${n} Time Taken (s)`, key: `q_${qid}_time`, width: 14 },
     );
   });
 
@@ -809,10 +874,16 @@ function buildSubjectSheetSpec(subjectAttempts: ExportAttemptRow[]): {
       studentName: a.student.name,
       email: a.student.email,
       phone: a.student.phone,
+      school: a.student.schoolName || a.student.school.name,
       grade: a.student.grade.label,
+      subject: a.subject.name,
       assessment: a.assessment.name,
-      startedAt: a.startedAt.toISOString(),
-      endedAt: a.submittedAt?.toISOString() ?? '',
+      startedAt: formatIst(a.startedAt),
+      endedAt: formatIst(a.submittedAt),
+      duration: formatDuration(durationMs(a.startedAt, a.submittedAt)),
+      browser: firstNonEmpty(a.responses.map((r) => r.browser)),
+      device: firstNonEmpty(a.responses.map((r) => r.device)),
+      ipAddress: firstNonEmpty(a.responses.map((r) => r.ipAddress)),
       autoSubmitted: a.autoSubmitted ? 'Yes' : 'No',
       score: roundScore(a.score),
       maxScore: roundScore(a.maxScore),
@@ -821,7 +892,9 @@ function buildSubjectSheetSpec(subjectAttempts: ExportAttemptRow[]): {
     };
     for (const qid of questionIds) {
       const r = byQ.get(qid);
-      row[`q_${qid}_result`] = r ? correctnessLabel(r.isCorrect) : '';
+      row[`q_${qid}_text`] = textById.get(qid) ?? '';
+      row[`q_${qid}_answer`] = r ? formatAnswerValue(r.answer) : '';
+      row[`q_${qid}_correct`] = correctById.get(qid) ?? '';
       row[`q_${qid}_time`] = r ? Math.round(r.timeSpentMs / 1000) : '';
     }
     return row;
