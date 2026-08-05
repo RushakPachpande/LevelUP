@@ -1,0 +1,24 @@
+%% Admin login + TOTP — api/src/modules/auth/routes.ts, web/src/pages/admin-login.tsx
+sequenceDiagram
+  participant UI as AdminLoginPage
+  participant API as POST /api/auth/admin/login
+  participant DB as PostgreSQL
+  participant TD as levelup_td cookie
+
+  UI->>API: email password
+  API->>DB: find User verify bcrypt
+  alt totpEnabled and no valid trusted device
+    API-->>UI: TOTP_REQUIRED
+    UI->>API: email password totpCode rememberDevice?
+    API->>DB: verify otplib TOTP
+  end
+  alt active session and not force
+    API-->>UI: 409 ACTIVE_SESSION
+  end
+  API->>DB: create AuthSession bump sessionVersion
+  opt rememberDevice
+    API->>DB: create TrustedDevice
+    API->>TD: Set-Cookie trusted device
+  end
+  API-->>UI: accessToken + user
+  UI->>UI: Navigate /admin

@@ -1,0 +1,18 @@
+%% Assessment publish/close — api/src/modules/assessments/routes.ts
+sequenceDiagram
+  participant Admin as AssessmentsUI
+  participant API as AssessmentsAPI
+  participant DB as PostgreSQL
+  participant N as Notifications
+
+  Admin->>API: POST /api/assessments/:id/publish
+  API->>DB: require draft assessment
+  API->>DB: require at least one AssessmentSubject
+  API->>DB: require enough active questions per subject
+  API->>DB: status published
+  API->>N: notifySchoolAdmins assessment_published
+  API-->>Admin: updated assessment
+
+  Admin->>API: POST /api/assessments/:id/close
+  API->>DB: status closed from published
+  API-->>Admin: updated assessment

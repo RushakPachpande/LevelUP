@@ -7,15 +7,13 @@ Intelligent assessment platform for school students (Grades configurable; seeded
 - [`api/`](api/) — Express + Prisma + PostgreSQL (standalone)
 - [`web/`](web/) — Vite + React SPA (student + admin)
 
-See [HOW-TO-RUN.md](HOW-TO-RUN.md) for local setup.
+See [HOW-TO-RUN.md](HOW-TO-RUN.md) for local setup, or the rebuild suite at [docs/10-devops/LOCAL_SETUP.md](docs/10-devops/LOCAL_SETUP.md).
 
 ## Docs
 
-- [docs/PRD.md](docs/PRD.md)
-- [docs/BRD (RAW IDEA).md](docs/BRD%20(RAW%20IDEA).md)
-- [docs/ASSESSMENT-SESSION-TRACKING.md](docs/ASSESSMENT-SESSION-TRACKING.md) — historical heartbeat / beacon / timer modes / tab tracking (for future restore)
-- [docs/Configurable Assessment Timer Behaviour.md](docs/Configurable%20Assessment%20Timer%20Behaviour.md) — historical; superseded by behaviour below
-- [docs/PRODUCTION-HOSTING.md](docs/PRODUCTION-HOSTING.md) — production VPS + nginx
+**Canonical rebuild blueprint:** [docs/README.md](docs/README.md)
+
+Historical / superseded notes (not authoritative for current behavior): [docs/_archive/](docs/_archive/)
 
 `reference-apps/` is legacy reference only and is not part of the runtime.
 

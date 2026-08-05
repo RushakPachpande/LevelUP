@@ -1,0 +1,16 @@
+%% Report Excel export — reports/routes.ts, reports/service.ts streamExportWorkbook
+sequenceDiagram
+  participant UI as ReportsPage
+  participant API as GET /api/reports/export
+  participant Svc as streamExportWorkbook
+  participant DB as PostgreSQL
+
+  UI->>UI: ConfirmDialog then non-dismissible generating dialog
+  UI->>API: format=xlsx filters query Bearer
+  Note over API: requestTimeout 10 minutes
+  API->>Svc: stream workbook
+  loop students and subjects
+    Svc->>DB: query attempts responses questions
+    Svc-->>UI: XLSX chunk stream
+  end
+  UI->>UI: blob download Content-Disposition

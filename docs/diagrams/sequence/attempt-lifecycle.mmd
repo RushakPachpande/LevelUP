@@ -1,0 +1,31 @@
+%% Attempt lifecycle — attempt-lifecycle.ts, attempts/routes.ts, attempt-sweeper.ts
+sequenceDiagram
+  participant Student as StudentQuizUI
+  participant API as AttemptsAPI
+  participant DB as PostgreSQL
+  participant Sweeper as AttemptSweeper
+
+  Student->>API: POST /start assessmentId subjectId
+  alt existing in_progress
+    API->>DB: discardIncompleteAttempt
+  end
+  API->>DB: create SubjectAttempt deadlineAt questionOrder
+  API-->>Student: attemptId questions current
+
+  loop answer forward only
+    Student->>API: POST /answer
+    API->>DB: upsert AttemptResponse score objective/subjective
+    API-->>Student: next index or complete
+  end
+
+  alt student submits
+    Student->>API: POST /submit
+    API->>DB: finalizeAttempt submitted
+  else leave or reload before deadline
+    Student->>Student: clear quiz session navigate away
+    Note over Student,DB: Next start discards incomplete attempt
+  else deadline passes
+    Sweeper->>DB: find expired in_progress
+    Sweeper->>DB: finalizeAttempt auto_submitted
+    Note over API: Also auto-finalizes on GET /current answer submit
+  end

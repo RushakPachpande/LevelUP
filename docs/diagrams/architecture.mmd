@@ -1,0 +1,56 @@
+%% LevelUP system architecture (from api/src/app.ts, web/src/App.tsx, api/src/index.ts)
+flowchart TB
+  subgraph clients [Clients]
+    StudentBrowser[StudentBrowser]
+    AdminBrowser[AdminBrowser]
+  end
+
+  subgraph web [web Vite React SPA]
+    StudentRoutes[StudentRoutes]
+    AdminRoutes[AdminRoutes]
+    AuthCtx[AuthProvider]
+    QueryClient[TanStackQuery]
+  end
+
+  subgraph edge [Edge optional production]
+    NginxWeb[nginx SPA]
+    NginxApi[nginx API proxy]
+  end
+
+  subgraph api [api Express]
+    Helmet[helmet cors cookies json]
+    RateLimit["rateLimit 120/min"]
+    AuthLimit["authLimit 20/min"]
+    Routers[ModuleRouters]
+    ErrorHandler[errorHandler]
+    Sweeper["AttemptSweeper 15s"]
+    StaticUploads["/uploads static"]
+  end
+
+  subgraph data [Data]
+    Postgres[(PostgreSQL)]
+    DiskUploads[LocalUploadDir]
+  end
+
+  subgraph external [External]
+    OpenRouter[OpenRouter ChatCompletions]
+  end
+
+  StudentBrowser --> StudentRoutes
+  AdminBrowser --> AdminRoutes
+  StudentRoutes --> AuthCtx
+  AdminRoutes --> AuthCtx
+  AuthCtx --> QueryClient
+  QueryClient -->|"HTTP Bearer + cookies"| NginxApi
+  StudentRoutes -.-> NginxWeb
+  AdminRoutes -.-> NginxWeb
+  NginxApi --> Helmet
+  Helmet --> RateLimit
+  RateLimit --> AuthLimit
+  AuthLimit --> Routers
+  Routers --> ErrorHandler
+  Routers --> Postgres
+  Routers --> DiskUploads
+  Routers -->|"subjective grading"| OpenRouter
+  Sweeper --> Postgres
+  StaticUploads --> DiskUploads

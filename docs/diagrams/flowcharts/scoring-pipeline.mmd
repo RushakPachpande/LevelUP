@@ -1,0 +1,16 @@
+%% Scoring — api/src/lib/scoring/*
+flowchart TD
+  Answer[Answer saved] --> Type{QuestionType}
+  Type -->|single_mcq multiple_mcq true_false numerical image_mcq image_selection| Obj[objective.ts]
+  Type -->|short_text long_text| Subj[subjective-pipeline.ts]
+  Obj --> Correct{match correctAnswer}
+  Correct -->|yes| isCorrectTrue[isCorrect true score 1]
+  Correct -->|no| isCorrectFalse[isCorrect false]
+  Subj --> Heuristic[text-heuristic]
+  Heuristic -->|confident| aiScoreSet[aiScore set needsReview maybe]
+  Heuristic -->|not confident| OpenRouter{OPENROUTER_API_KEY set?}
+  OpenRouter -->|yes| OR[openrouter-grader.ts]
+  OpenRouter -->|no| Review[needsReview true]
+  OR --> ORResult[aiScore aiFeedback]
+  OR -->|failure| Review
+  Manual[POST reports responses score] --> ManualScore[manualScore overrides]

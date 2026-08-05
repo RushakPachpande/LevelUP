@@ -1,0 +1,24 @@
+%% Student login — api/src/modules/auth/routes.ts, web/src/pages/student-login.tsx
+sequenceDiagram
+  participant UI as StudentLoginPage
+  participant API as POST /api/auth/student/login
+  participant DB as PostgreSQL
+  participant Cookie as levelup_rt cookie
+
+  UI->>API: registrationId force?
+  API->>DB: find Student by registrationId
+  alt inactive or missing
+    API-->>UI: 401/404 AppError
+  else active session exists and not force
+    API-->>UI: 409 ACTIVE_SESSION or ACTIVE_ASSESSMENT
+    UI->>UI: ConfirmDialog force login
+    UI->>API: registrationId force true
+  end
+  API->>DB: bump sessionVersion revoke other sessions
+  opt force with incomplete attempts
+    API->>DB: discard in_progress attempts
+  end
+  API->>DB: create AuthSession
+  API->>Cookie: Set-Cookie HttpOnly refresh
+  API-->>UI: accessToken + student profile
+  UI->>UI: sessionStorage levelup.auth Navigate /student

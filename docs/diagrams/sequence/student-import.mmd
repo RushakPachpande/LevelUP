@@ -1,0 +1,14 @@
+%% Student import — api/src/modules/students/routes.ts
+sequenceDiagram
+  participant Admin as StudentsPage
+  participant API as POST /api/students/import
+  participant Parse as csv-parse or ExcelJS
+  participant DB as PostgreSQL
+
+  Admin->>API: multipart file CSV or XLSX
+  API->>Parse: parse rows
+  loop each row
+    Parse->>DB: resolve grade upsert by registrationId
+  end
+  API-->>Admin: created updated skipped errors summary
+  Admin->>Admin: toast + invalidate students query

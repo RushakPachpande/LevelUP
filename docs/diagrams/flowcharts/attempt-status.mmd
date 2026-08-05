@@ -1,0 +1,8 @@
+%% SubjectAttempt status — attempt-lifecycle.ts
+%% Enum also contains not_started paused voided; current writers use in_progress submitted auto_submitted
+flowchart TD
+  start([POST start]) --> in_progress[in_progress]
+  in_progress -->|POST submit| submitted[submitted]
+  in_progress -->|deadline sweeper or API path| auto_submitted[auto_submitted]
+  in_progress -->|discardIncompleteAttempt| deleted([row deleted])
+  note1[paused appears in discard filters but is not set by current writers]

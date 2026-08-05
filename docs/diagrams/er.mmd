@@ -1,0 +1,90 @@
+%% LevelUP ER diagram derived from api/prisma/schema.prisma
+erDiagram
+  School ||--o{ User : has
+  School ||--o{ Student : has
+  School ||--o{ Grade : has
+  School ||--o{ Subject : has
+  School ||--o{ Question : has
+  School ||--o{ Assessment : has
+  School ||--o{ Notification : has
+  School ||--o{ AuditLog : has
+
+  Grade ||--o{ Student : enrolls
+  Grade ||--o{ Question : scopes
+  Grade ||--o{ Assessment : targets
+
+  Subject ||--o{ Question : scopes
+  Subject ||--o{ AssessmentSubject : in
+  Subject ||--o{ SubjectAttempt : attempted
+
+  User ||--o{ AuthSession : sessions
+  User ||--o{ TrustedDevice : devices
+  User ||--o{ AuditLog : writes
+
+  Student ||--o{ AuthSession : sessions
+  Student ||--o{ SubjectAttempt : attempts
+
+  Assessment ||--o{ AssessmentSubject : subjects
+  Assessment ||--o{ SubjectAttempt : attempts
+
+  SubjectAttempt ||--o{ AttemptResponse : responses
+  Question ||--o{ AttemptResponse : answered
+
+  School {
+    uuid id PK
+    string name
+    string code UK
+    boolean is_active
+  }
+
+  User {
+    uuid id PK
+    string email UK
+    string password_hash
+    Role role
+    int session_version
+    boolean totp_enabled
+  }
+
+  Student {
+    uuid id PK
+    string registration_id
+    string name
+    uuid grade_id FK
+    int session_version
+    StudentAssessmentStatus status
+  }
+
+  Assessment {
+    uuid id PK
+    string name
+    AssessmentStatus status
+    int questions_per_subject
+    int timer_minutes
+    float passing_score
+  }
+
+  SubjectAttempt {
+    uuid id PK
+    AttemptStatus status
+    datetime deadline_at
+    float score
+    boolean auto_submitted
+  }
+
+  Question {
+    uuid id PK
+    QuestionType type
+    json content
+    json correct_answer
+    QuestionStatus status
+  }
+
+  AttemptResponse {
+    uuid id PK
+    json answer
+    boolean is_correct
+    boolean needs_review
+    float ai_score
+    float manual_score
+  }

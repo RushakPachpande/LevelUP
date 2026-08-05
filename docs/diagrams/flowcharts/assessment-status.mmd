@@ -1,0 +1,7 @@
+%% Assessment status transitions — assessments/routes.ts
+flowchart LR
+  draft[draft] -->|POST publish| published[published]
+  published -->|POST close| closed[closed]
+  draft -->|PATCH edit| draft
+  published -->|PATCH limited fields| published
+  closed -->|no reopen in current project| closed
