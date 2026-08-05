@@ -29,13 +29,16 @@ type AuthState = {
   token: string | null;
   user: AuthUser | null;
   ready: boolean;
-  loginStudent: (registrationId: string, force?: boolean) => Promise<{ requiresForce?: boolean }>;
+  loginStudent: (
+    registrationId: string,
+    force?: boolean,
+  ) => Promise<{ requiresForce?: boolean; assessmentInProgress?: boolean }>;
   loginAdmin: (
     email: string,
     password: string,
     totpCode?: string,
-    options?: { rememberDevice?: boolean },
-  ) => Promise<{ totpRequired?: boolean }>;
+    options?: { rememberDevice?: boolean; force?: boolean },
+  ) => Promise<{ totpRequired?: boolean; requiresForce?: boolean }>;
   logout: () => Promise<void>;
   setSession: (token: string, user: AuthUser) => void;
   updateUser: (patch: Partial<AuthUser>) => void;
@@ -182,8 +185,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         setSession(data.token, data.user);
         return {};
       } catch (err) {
-        if (err instanceof ApiError && err.code === 'ACTIVE_SESSION') {
-          return { requiresForce: true };
+        if (
+          err instanceof ApiError &&
+          (err.code === 'ACTIVE_SESSION' || err.code === 'ACTIVE_ASSESSMENT')
+        ) {
+          const payload = err.data as { assessmentInProgress?: boolean } | undefined;
+          return {
+            requiresForce: true,
+            assessmentInProgress:
+              err.code === 'ACTIVE_ASSESSMENT' || payload?.assessmentInProgress === true,
+          };
         }
         throw err;
       }
@@ -196,7 +207,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       email: string,
       password: string,
       totpCode?: string,
-      options?: { rememberDevice?: boolean },
+      options?: { rememberDevice?: boolean; force?: boolean },
     ) => {
       try {
         const data = await api<{ token: string; user: AuthUser }>('/api/auth/admin/login', {
@@ -206,6 +217,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
             password,
             totpCode,
             rememberDevice: options?.rememberDevice ?? false,
+            force: options?.force ?? false,
           }),
           skipAuthRetry: true,
         });
@@ -214,6 +226,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       } catch (err) {
         if (err instanceof ApiError && err.code === 'TOTP_REQUIRED') {
           return { totpRequired: true };
+        }
+        if (err instanceof ApiError && err.code === 'ACTIVE_SESSION') {
+          return { requiresForce: true };
         }
         throw err;
       }

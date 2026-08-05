@@ -8,6 +8,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { ThemeToggle } from '@/components/theme-toggle';
+import { ConfirmDialog } from '@/components/confirm-dialog';
 
 type Step = 'credentials' | 'totp';
 
@@ -21,6 +22,8 @@ export function AdminLoginPage() {
   const [rememberDevice, setRememberDevice] = useState(false);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
+  const [forceOpen, setForceOpen] = useState(false);
+  const [forceLoading, setForceLoading] = useState(false);
 
   if (!ready) {
     return (
@@ -33,18 +36,27 @@ export function AdminLoginPage() {
   if (user && user.role !== 'student') return <Navigate to="/admin" replace />;
   if (user?.role === 'student') return <Navigate to="/student" replace />;
 
+  async function attemptLogin(force: boolean) {
+    const code = step === 'totp' ? totpCode.trim() : undefined;
+    return loginAdmin(email, password, code || undefined, {
+      rememberDevice: step === 'totp' ? rememberDevice : false,
+      force,
+    });
+  }
+
   async function submit(e: FormEvent) {
     e.preventDefault();
     setLoading(true);
     setError('');
     try {
-      const code = step === 'totp' ? totpCode.trim() : undefined;
-      const result = await loginAdmin(email, password, code || undefined, {
-        rememberDevice: step === 'totp' ? rememberDevice : false,
-      });
+      const result = await attemptLogin(false);
       if (result.totpRequired) {
         setStep('totp');
         setTotpCode('');
+        return;
+      }
+      if (result.requiresForce) {
+        setForceOpen(true);
         return;
       }
       nav('/admin');
@@ -52,6 +64,31 @@ export function AdminLoginPage() {
       setError(err instanceof ApiError ? err.message : 'Login failed');
     } finally {
       setLoading(false);
+    }
+  }
+
+  async function confirmForceLogin() {
+    setForceLoading(true);
+    setError('');
+    try {
+      const result = await attemptLogin(true);
+      if (result.totpRequired) {
+        setForceOpen(false);
+        setStep('totp');
+        setTotpCode('');
+        return;
+      }
+      if (result.requiresForce) {
+        setError('Unable to take over the other session. Please try again.');
+        return;
+      }
+      setForceOpen(false);
+      nav('/admin');
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Login failed');
+      setForceOpen(false);
+    } finally {
+      setForceLoading(false);
     }
   }
 
@@ -172,6 +209,31 @@ export function AdminLoginPage() {
           </p>
         </CardContent>
       </Card>
+
+      <ConfirmDialog
+        open={forceOpen}
+        onOpenChange={(open) => {
+          if (!forceLoading) setForceOpen(open);
+        }}
+        title="Active Session Detected"
+        description={
+          <span className="space-y-2 text-left">
+            <span className="block">
+              An active administrator session for this account has been detected on another device or
+              browser.
+            </span>
+            <span className="block">Continuing will immediately sign out the previous session.</span>
+            <span className="block">
+              Any unsaved work or changes in that session that have not yet been saved may be lost.
+            </span>
+            <span className="block">Do you want to continue?</span>
+          </span>
+        }
+        confirmLabel="Continue Login"
+        cancelLabel="Cancel"
+        loading={forceLoading}
+        onConfirm={confirmForceLogin}
+      />
     </div>
   );
 }

@@ -8,7 +8,7 @@ export type JwtPayload = {
   role: JwtRole;
   schoolId: string | null;
   sid: string;
-  /** Students only — used for single-session kick. */
+  /** Used for single-session kick (student and admin). */
   sessionVersion?: number;
   typ: 'student' | 'admin';
 };

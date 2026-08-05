@@ -111,6 +111,27 @@ export async function revokeStudentSessions(studentId: string) {
   });
 }
 
+export async function revokeUserSessions(userId: string) {
+  await prisma.authSession.updateMany({
+    where: { userId, revokedAt: null },
+    data: { revokedAt: new Date() },
+  });
+}
+
+export async function hasActiveAuthSession(opts: { studentId?: string; userId?: string }) {
+  const now = new Date();
+  const count = await prisma.authSession.count({
+    where: {
+      ...(opts.studentId ? { studentId: opts.studentId } : {}),
+      ...(opts.userId ? { userId: opts.userId } : {}),
+      revokedAt: null,
+      absoluteExpiresAt: { gt: now },
+      expiresAt: { gt: now },
+    },
+  });
+  return count > 0;
+}
+
 export async function revokeSessionById(id: string) {
   await prisma.authSession.updateMany({
     where: { id, revokedAt: null },
@@ -131,9 +152,15 @@ export async function rotateRefreshToken(rawRefresh: string) {
   const existing = await prisma.authSession.findUnique({ where: { refreshTokenHash: hash } });
   if (!existing) return null;
 
-  if (existing.revokedAt || existing.replacedById) {
+  // Rotated token presented again → reuse attack.
+  if (existing.replacedById) {
     await revokeFamily(existing.familyId);
     throw new Error('REUSE');
+  }
+
+  // Logout / forced kick — not a reuse attack.
+  if (existing.revokedAt) {
+    return null;
   }
 
   const now = new Date();

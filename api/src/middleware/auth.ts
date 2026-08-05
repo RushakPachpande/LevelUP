@@ -45,6 +45,12 @@ export async function requireAuth(req: AuthedRequest, _res: Response, next: Next
     } else {
       const user = await prisma.user.findUnique({ where: { id: payload.sub } });
       if (!user || !user.isActive) throw new AppError(401, 'Unauthorized');
+      if (
+        payload.sessionVersion != null &&
+        user.sessionVersion !== payload.sessionVersion
+      ) {
+        throw new AppError(401, 'Session expired. Signed in elsewhere.', 'SESSION_KICKED');
+      }
       if (session.userId !== user.id) {
         throw new AppError(401, 'Unauthorized', 'SESSION_INVALID');
       }

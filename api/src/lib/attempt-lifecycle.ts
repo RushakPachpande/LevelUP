@@ -31,6 +31,33 @@ export async function discardIncompleteAttempt(attemptId: string, studentId?: st
   return { discarded: true as const };
 }
 
+/** Discard all unfinished attempts for a student (e.g. forced session takeover). */
+export async function discardAllIncompleteAttemptsForStudent(studentId: string) {
+  const incomplete = await prisma.subjectAttempt.findMany({
+    where: {
+      studentId,
+      status: { in: ['in_progress', 'paused'] },
+    },
+    select: { id: true },
+  });
+  let discarded = 0;
+  for (const row of incomplete) {
+    const result = await discardIncompleteAttempt(row.id, studentId);
+    if (result.discarded) discarded += 1;
+  }
+  return { discarded };
+}
+
+export async function studentHasIncompleteAttempt(studentId: string) {
+  const count = await prisma.subjectAttempt.count({
+    where: {
+      studentId,
+      status: { in: ['in_progress', 'paused'] },
+    },
+  });
+  return count > 0;
+}
+
 export async function finalizeAttempt(attemptId: string, autoSubmitted: boolean) {
   const attempt = await prisma.subjectAttempt.findUnique({
     where: { id: attemptId },

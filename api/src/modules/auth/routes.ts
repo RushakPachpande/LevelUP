@@ -18,14 +18,20 @@ import {
   createAuthSession,
   createTrustedDevice,
   findValidTrustedDevice,
+  hasActiveAuthSession,
   revokeFamily,
   revokeSessionById,
   revokeStudentSessions,
+  revokeUserSessions,
   rotateRefreshToken,
   setRefreshCookie,
   setTrustedDeviceCookie,
 } from '../../lib/auth-sessions.js';
 import { listActiveAssessmentsForStudent } from '../../lib/assessment-access.js';
+import {
+  discardAllIncompleteAttemptsForStudent,
+  studentHasIncompleteAttempt,
+} from '../../lib/attempt-lifecycle.js';
 
 const studentLoginSchema = z.object({
   registrationId: z.string().min(1),
@@ -37,6 +43,7 @@ const adminLoginSchema = z.object({
   password: z.string().min(1),
   totpCode: z.string().optional(),
   rememberDevice: z.boolean().optional().default(false),
+  force: z.boolean().optional().default(false),
 });
 
 export const authRouter = Router();
@@ -66,20 +73,31 @@ authRouter.post('/student/login', validateBody(studentLoginSchema), async (req, 
     }
 
     const now = new Date();
-    const hasActiveSession =
-      student.sessionVersion > 0 &&
-      student.lastLoginAt &&
-      now.getTime() - student.lastLoginAt.getTime() < 8 * 60 * 60 * 1000;
+    const hasActiveSession = await hasActiveAuthSession({ studentId: student.id });
+    const assessmentInProgress = await studentHasIncompleteAttempt(student.id);
 
     if (hasActiveSession && !force) {
+      if (assessmentInProgress) {
+        return res.status(409).json({
+          error: 'An assessment is in progress in another session',
+          code: 'ACTIVE_ASSESSMENT',
+          requiresForce: true,
+          assessmentInProgress: true,
+        });
+      }
       return res.status(409).json({
         error: 'Already signed in on another device',
         code: 'ACTIVE_SESSION',
         requiresForce: true,
+        assessmentInProgress: false,
       });
     }
 
     await revokeStudentSessions(student.id);
+
+    if (force && assessmentInProgress) {
+      await discardAllIncompleteAttemptsForStudent(student.id);
+    }
 
     const updated = await prisma.student.update({
       where: { id: student.id },
@@ -126,7 +144,9 @@ authRouter.post('/student/login', validateBody(studentLoginSchema), async (req, 
 
 authRouter.post('/admin/login', validateBody(adminLoginSchema), async (req, res, next) => {
   try {
-    const { email, password, totpCode, rememberDevice } = req.body as z.infer<typeof adminLoginSchema>;
+    const { email, password, totpCode, rememberDevice, force } = req.body as z.infer<
+      typeof adminLoginSchema
+    >;
     const user = await prisma.user.findUnique({ where: { email: email.toLowerCase() } });
     if (!user || !user.isActive) throw new AppError(401, 'Invalid credentials');
 
@@ -152,29 +172,42 @@ authRouter.post('/admin/login', validateBody(adminLoginSchema), async (req, res,
       }
     }
 
-    const now = new Date();
-    const schoolId = user.schoolId ?? (await getDefaultSchoolId());
-    if (!user.schoolId) {
-      await prisma.user.update({ where: { id: user.id }, data: { schoolId } });
+    const hasActiveSession = await hasActiveAuthSession({ userId: user.id });
+    if (hasActiveSession && !force) {
+      return res.status(409).json({
+        error: 'Already signed in on another device',
+        code: 'ACTIVE_SESSION',
+        requiresForce: true,
+      });
     }
 
-    await prisma.user.update({
+    const now = new Date();
+    const schoolId = user.schoolId ?? (await getDefaultSchoolId());
+
+    await revokeUserSessions(user.id);
+
+    const updated = await prisma.user.update({
       where: { id: user.id },
-      data: { lastLoginAt: now },
+      data: {
+        schoolId: user.schoolId ?? schoolId,
+        lastLoginAt: now,
+        sessionVersion: { increment: 1 },
+      },
     });
 
     const ua = req.get('user-agent');
     const { session, rawRefresh } = await createAuthSession({
-      userId: user.id,
+      userId: updated.id,
       ipAddress: req.ip,
       userAgent: ua,
     });
 
     const token = signToken({
-      sub: user.id,
+      sub: updated.id,
       role: 'admin',
-      schoolId,
+      schoolId: updated.schoolId ?? schoolId,
       sid: session.id,
+      sessionVersion: updated.sessionVersion,
       typ: 'admin',
     });
 
@@ -182,7 +215,7 @@ authRouter.post('/admin/login', validateBody(adminLoginSchema), async (req, res,
 
     if (rememberDevice && totpVerified) {
       const { rawToken } = await createTrustedDevice({
-        userId: user.id,
+        userId: updated.id,
         ipAddress: req.ip,
         userAgent: ua,
       });
@@ -192,13 +225,13 @@ authRouter.post('/admin/login', validateBody(adminLoginSchema), async (req, res,
     res.json({
       token,
       user: {
-        id: user.id,
-        email: user.email,
-        name: user.name,
+        id: updated.id,
+        email: updated.email,
+        name: updated.name,
         role: 'admin',
-        schoolId,
-        avatarUrl: user.avatarUrl,
-        totpEnabled: user.totpEnabled,
+        schoolId: updated.schoolId ?? schoolId,
+        avatarUrl: updated.avatarUrl,
+        totpEnabled: updated.totpEnabled,
       },
     });
   } catch (err) {
@@ -243,6 +276,7 @@ authRouter.post('/refresh', async (req, res, next) => {
         role: 'admin',
         schoolId,
         sid: session.id,
+        sessionVersion: user.sessionVersion,
         typ: 'admin',
       });
       return res.json({
@@ -310,7 +344,7 @@ authRouter.post('/logout', requireAuth, async (req: AuthedRequest, res, next) =>
     } else {
       await prisma.user.update({
         where: { id: req.auth!.sub },
-        data: { lastLoginAt: null },
+        data: { sessionVersion: { increment: 1 }, lastLoginAt: null },
       });
     }
     clearRefreshCookie(res);

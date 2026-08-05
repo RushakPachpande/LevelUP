@@ -8,14 +8,17 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { ThemeToggle } from '@/components/theme-toggle';
+import { ConfirmDialog } from '@/components/confirm-dialog';
 
 export function StudentLoginPage() {
   const { user, ready, loginStudent } = useAuth();
   const nav = useNavigate();
   const [registrationId, setRegistrationId] = useState('');
   const [error, setError] = useState('');
-  const [pendingForce, setPendingForce] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [forceOpen, setForceOpen] = useState(false);
+  const [assessmentInProgress, setAssessmentInProgress] = useState(false);
+  const [forceLoading, setForceLoading] = useState(false);
 
   if (!ready) {
     return (
@@ -30,10 +33,10 @@ export function StudentLoginPage() {
     setLoading(true);
     setError('');
     try {
-      const result = await loginStudent(registrationId.trim(), pendingForce);
+      const result = await loginStudent(registrationId.trim(), false);
       if (result.requiresForce) {
-        setPendingForce(true);
-        setError('You appear signed in elsewhere. Continue to sign out the other session?');
+        setAssessmentInProgress(!!result.assessmentInProgress);
+        setForceOpen(true);
         return;
       }
       nav('/student');
@@ -41,6 +44,25 @@ export function StudentLoginPage() {
       setError(err instanceof ApiError ? err.message : 'Login failed');
     } finally {
       setLoading(false);
+    }
+  }
+
+  async function confirmForceLogin() {
+    setForceLoading(true);
+    setError('');
+    try {
+      const result = await loginStudent(registrationId.trim(), true);
+      if (result.requiresForce) {
+        setError('Unable to take over the other session. Please try again.');
+        return;
+      }
+      setForceOpen(false);
+      nav('/student');
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Login failed');
+      setForceOpen(false);
+    } finally {
+      setForceLoading(false);
     }
   }
 
@@ -82,7 +104,7 @@ export function StudentLoginPage() {
             ) : null}
             <Button className="w-full" disabled={loading} type="submit">
               {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
-              {pendingForce ? 'Continue & kick other session' : loading ? 'Signing in…' : 'Continue'}
+              {loading ? 'Signing in…' : 'Continue'}
             </Button>
           </form>
           <p className="mt-5 text-center text-sm text-muted-foreground">
@@ -93,6 +115,52 @@ export function StudentLoginPage() {
           </p>
         </CardContent>
       </Card>
+
+      <ConfirmDialog
+        open={forceOpen}
+        onOpenChange={(open) => {
+          if (!forceLoading) setForceOpen(open);
+        }}
+        title={assessmentInProgress ? 'Active Assessment Detected' : 'Active Session Detected'}
+        description={
+          assessmentInProgress ? (
+            <span className="space-y-2 text-left">
+              <span className="block">
+                An assessment is currently in progress in another active session.
+              </span>
+              <span className="block">If you continue logging in here:</span>
+              <span className="block">
+                • The previous session will be signed out.
+                <br />
+                • The current assessment attempt will be discarded.
+                <br />
+                • Any answered questions and saved responses for that unfinished attempt will be
+                permanently removed.
+                <br />• A new assessment attempt will be created when you start the assessment again.
+              </span>
+              <span className="block font-medium text-foreground">This action cannot be undone.</span>
+              <span className="block">Do you want to continue?</span>
+            </span>
+          ) : (
+            <span className="space-y-2 text-left">
+              <span className="block">
+                An active login session for your account has been detected on another device or
+                browser.
+              </span>
+              <span className="block">
+                Continuing will immediately sign out the other session. Any unsaved changes in that
+                session may be lost.
+              </span>
+              <span className="block">Do you want to continue?</span>
+            </span>
+          )
+        }
+        confirmLabel="Continue Login"
+        cancelLabel="Cancel"
+        variant={assessmentInProgress ? 'destructive' : 'default'}
+        loading={forceLoading}
+        onConfirm={confirmForceLogin}
+      />
     </div>
   );
 }
