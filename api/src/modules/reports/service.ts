@@ -1,4 +1,6 @@
 import { AttemptStatus, Prisma } from '@prisma/client';
+import type { Response } from 'express';
+import ExcelJS from 'exceljs';
 import { prisma } from '../../lib/prisma.js';
 import { AppError } from '../../lib/errors.js';
 
@@ -562,14 +564,10 @@ export function exportScorePct(
 }
 
 export type ExportColumn = { header: string; key: string; width: number };
-export type ExportSheet = {
-  name: string;
-  columns: ExportColumn[];
-  rows: Record<string, unknown>[];
-};
-export type ExportWorkbook = {
-  fileName: string;
-  sheets: ExportSheet[];
+export type ExportFilters = {
+  assessmentId?: string;
+  gradeId?: string;
+  subjectId?: string;
 };
 
 const FIXED_EXPORT_COLUMNS: ExportColumn[] = [
@@ -641,10 +639,10 @@ function buildExportFileName(assessmentName: string, gradeLabel: string): string
   return `${sanitizeFilePart(assessmentName)}_${sanitizeFilePart(gradeLabel)}_reports.xlsx`;
 }
 
-async function resolveExportNameParts(
+/** Light name resolution from filters only (before heavy attempt load). */
+async function resolveExportNamePartsFromFilters(
   schoolId: string,
   filters: { assessmentId?: string; gradeId?: string },
-  attempts: { assessment: { name: string }; student: { grade: { label: string } } }[],
 ): Promise<{ assessmentName: string; gradeLabel: string }> {
   let assessmentName = 'All';
   let gradeLabel = 'All';
@@ -655,9 +653,6 @@ async function resolveExportNameParts(
       select: { name: true },
     });
     if (assessment) assessmentName = assessment.name;
-  } else if (attempts.length) {
-    const names = [...new Set(attempts.map((a) => a.assessment.name))];
-    assessmentName = names.length === 1 ? names[0]! : 'All';
   }
 
   if (filters.gradeId) {
@@ -666,19 +661,59 @@ async function resolveExportNameParts(
       select: { label: true },
     });
     if (grade) gradeLabel = grade.label;
-  } else if (attempts.length) {
-    const labels = [...new Set(attempts.map((a) => a.student.grade.label))];
-    gradeLabel = labels.length === 1 ? labels[0]! : 'All';
   }
 
   return { assessmentName, gradeLabel };
 }
 
-export async function buildExportWorkbookData(
+function refineExportNamesFromAttempts(
+  assessmentName: string,
+  gradeLabel: string,
+  attempts: { assessment: { name: string }; student: { grade: { label: string } } }[],
+): { assessmentName: string; gradeLabel: string } {
+  let nextAssessment = assessmentName;
+  let nextGrade = gradeLabel;
+  if (assessmentName === 'All' && attempts.length) {
+    const names = [...new Set(attempts.map((a) => a.assessment.name))];
+    if (names.length === 1) nextAssessment = names[0]!;
+  }
+  if (gradeLabel === 'All' && attempts.length) {
+    const labels = [...new Set(attempts.map((a) => a.student.grade.label))];
+    if (labels.length === 1) nextGrade = labels[0]!;
+  }
+  return { assessmentName: nextAssessment, gradeLabel: nextGrade };
+}
+
+type ExportAttemptRow = {
+  subjectId: string;
+  score: number | null;
+  maxScore: number | null;
+  startedAt: Date;
+  submittedAt: Date | null;
+  autoSubmitted: boolean;
+  questionOrder: string[];
+  student: {
+    registrationId: string;
+    name: string;
+    email: string | null;
+    phone: string | null;
+    grade: { label: string };
+  };
+  subject: { id: string; name: string };
+  assessment: { name: string; passingScore: number };
+  responses: {
+    questionId: string;
+    isCorrect: boolean | null;
+    timeSpentMs: number;
+    question: { id: string; content: unknown };
+  }[];
+};
+
+async function loadExportAttempts(
   schoolId: string,
-  filters: { assessmentId?: string; gradeId?: string; subjectId?: string },
-): Promise<ExportWorkbook> {
-  const attempts = await prisma.subjectAttempt.findMany({
+  filters: ExportFilters,
+): Promise<ExportAttemptRow[]> {
+  return prisma.subjectAttempt.findMany({
     where: {
       schoolId,
       status: { in: DONE },
@@ -686,28 +721,151 @@ export async function buildExportWorkbookData(
       ...(filters.subjectId ? { subjectId: filters.subjectId } : {}),
       ...(filters.gradeId ? { student: { gradeId: filters.gradeId } } : {}),
     },
-    include: {
-      student: { include: { grade: true } },
-      subject: true,
-      assessment: true,
-      responses: { include: { question: true } },
+    select: {
+      subjectId: true,
+      score: true,
+      maxScore: true,
+      startedAt: true,
+      submittedAt: true,
+      autoSubmitted: true,
+      questionOrder: true,
+      student: {
+        select: {
+          registrationId: true,
+          name: true,
+          email: true,
+          phone: true,
+          grade: { select: { label: true } },
+        },
+      },
+      subject: { select: { id: true, name: true } },
+      assessment: { select: { name: true, passingScore: true } },
+      responses: {
+        select: {
+          questionId: true,
+          isCorrect: true,
+          timeSpentMs: true,
+          question: { select: { id: true, content: true } },
+        },
+      },
     },
     orderBy: [{ subject: { name: 'asc' } }, { student: { name: 'asc' } }],
   });
+}
 
-  const { assessmentName, gradeLabel } = await resolveExportNameParts(schoolId, filters, attempts);
-  const fileName = buildExportFileName(assessmentName, gradeLabel);
-  const emptySheetName = sanitizeSheetName(`${assessmentName}_${gradeLabel}_reports`);
+function buildSubjectSheetSpec(subjectAttempts: ExportAttemptRow[]): {
+  columns: ExportColumn[];
+  rows: Record<string, unknown>[];
+  questionIds: string[];
+} {
+  const questionIds: string[] = [];
+  const stemById = new Map<string, string>();
+  const seen = new Set<string>();
 
-  if (!attempts.length) {
-    return {
-      fileName,
-      sheets: [{ name: emptySheetName, columns: FIXED_EXPORT_COLUMNS, rows: [] }],
-    };
+  for (const a of subjectAttempts) {
+    const order =
+      a.questionOrder.length > 0 ? a.questionOrder : a.responses.map((r) => r.questionId);
+    for (const qid of order) {
+      if (seen.has(qid)) continue;
+      seen.add(qid);
+      questionIds.push(qid);
+    }
+    for (const r of a.responses) {
+      if (!stemById.has(r.questionId)) {
+        const text = (r.question.content as { text?: string })?.text ?? '';
+        stemById.set(r.questionId, text || r.questionId);
+      }
+    }
   }
 
-  type AttemptRow = (typeof attempts)[number];
-  const bySubject = new Map<string, { name: string; attempts: AttemptRow[] }>();
+  for (const a of subjectAttempts) {
+    for (const r of a.responses) {
+      if (seen.has(r.questionId)) continue;
+      seen.add(r.questionId);
+      questionIds.push(r.questionId);
+      if (!stemById.has(r.questionId)) {
+        const text = (r.question.content as { text?: string })?.text ?? '';
+        stemById.set(r.questionId, text || r.questionId);
+      }
+    }
+  }
+
+  const questionColumns: ExportColumn[] = [];
+  questionIds.forEach((qid, i) => {
+    const n = i + 1;
+    const stem = truncateStem(stemById.get(qid) ?? `Question ${n}`);
+    questionColumns.push(
+      { header: `Q${n}: ${stem}`, key: `q_${qid}_result`, width: 24 },
+      { header: `Q${n} Time (s)`, key: `q_${qid}_time`, width: 12 },
+    );
+  });
+
+  const columns = [...FIXED_EXPORT_COLUMNS, ...questionColumns];
+  const rows = subjectAttempts.map((a) => {
+    const pf = passFail(a.score, a.maxScore, a.assessment.passingScore);
+    const byQ = new Map(a.responses.map((r) => [r.questionId, r]));
+    const row: Record<string, unknown> = {
+      registrationId: a.student.registrationId,
+      studentName: a.student.name,
+      email: a.student.email,
+      phone: a.student.phone,
+      grade: a.student.grade.label,
+      assessment: a.assessment.name,
+      startedAt: a.startedAt.toISOString(),
+      endedAt: a.submittedAt?.toISOString() ?? '',
+      autoSubmitted: a.autoSubmitted ? 'Yes' : 'No',
+      score: roundScore(a.score),
+      maxScore: roundScore(a.maxScore),
+      scorePct: exportScorePct(a.score, a.maxScore),
+      result: resultLabel(pf),
+    };
+    for (const qid of questionIds) {
+      const r = byQ.get(qid);
+      row[`q_${qid}_result`] = r ? correctnessLabel(r.isCorrect) : '';
+      row[`q_${qid}_time`] = r ? Math.round(r.timeSpentMs / 1000) : '';
+    }
+    return row;
+  });
+
+  return { columns, rows, questionIds };
+}
+
+/**
+ * Stream Excel export to the response. Sets Content-Disposition / Content-Type
+ * after loading slim attempt data, then writes via WorkbookWriter (no full in-memory workbook).
+ */
+export async function streamExportWorkbook(
+  schoolId: string,
+  filters: ExportFilters,
+  res: Response,
+): Promise<void> {
+  let names = await resolveExportNamePartsFromFilters(schoolId, filters);
+  const attempts = await loadExportAttempts(schoolId, filters);
+  names = refineExportNamesFromAttempts(names.assessmentName, names.gradeLabel, attempts);
+
+  const fileName = buildExportFileName(names.assessmentName, names.gradeLabel);
+  const safeFileName = fileName.replace(/"/g, '');
+
+  res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+  res.setHeader('Content-Disposition', `attachment; filename="${safeFileName}"`);
+
+  const workbook = new ExcelJS.stream.xlsx.WorkbookWriter({ stream: res });
+
+  if (!attempts.length) {
+    const emptyName = sanitizeSheetName(`${names.assessmentName}_${names.gradeLabel}_reports`);
+    const ws = workbook.addWorksheet(emptyName);
+    ws.columns = FIXED_EXPORT_COLUMNS.map((c) => ({
+      header: c.header,
+      key: c.key,
+      width: c.width,
+    }));
+    ws.views = [{ state: 'frozen', ySplit: 1 }];
+    await ws.commit();
+    await workbook.commit();
+    return;
+  }
+
+  const bySubject = new Map<string, { name: string; attempts: ExportAttemptRow[] }>();
   for (const a of attempts) {
     const entry = bySubject.get(a.subjectId);
     if (entry) entry.attempts.push(a);
@@ -717,81 +875,21 @@ export async function buildExportWorkbookData(
   const subjectEntries = [...bySubject.values()];
   const sheetNames = uniqueSheetNames(subjectEntries.map((s) => s.name));
 
-  const sheets = subjectEntries.map((subject, idx) => {
-    const questionIds: string[] = [];
-    const stemById = new Map<string, string>();
-    const seen = new Set<string>();
-
-    for (const a of subject.attempts) {
-      const order =
-        a.questionOrder.length > 0
-          ? a.questionOrder
-          : a.responses.map((r) => r.questionId);
-      for (const qid of order) {
-        if (seen.has(qid)) continue;
-        seen.add(qid);
-        questionIds.push(qid);
-      }
-      for (const r of a.responses) {
-        if (!stemById.has(r.questionId)) {
-          const text = (r.question.content as { text?: string })?.text ?? '';
-          stemById.set(r.questionId, text || r.questionId);
-        }
-      }
+  for (let idx = 0; idx < subjectEntries.length; idx++) {
+    const subject = subjectEntries[idx]!;
+    const { columns, rows } = buildSubjectSheetSpec(subject.attempts);
+    const ws = workbook.addWorksheet(sheetNames[idx]!);
+    ws.columns = columns.map((c) => ({
+      header: c.header,
+      key: c.key,
+      width: c.width,
+    }));
+    ws.views = [{ state: 'frozen', ySplit: 1 }];
+    for (const row of rows) {
+      ws.addRow(row).commit();
     }
+    await ws.commit();
+  }
 
-    // Include any response questions missing from questionOrder
-    for (const a of subject.attempts) {
-      for (const r of a.responses) {
-        if (seen.has(r.questionId)) continue;
-        seen.add(r.questionId);
-        questionIds.push(r.questionId);
-        if (!stemById.has(r.questionId)) {
-          const text = (r.question.content as { text?: string })?.text ?? '';
-          stemById.set(r.questionId, text || r.questionId);
-        }
-      }
-    }
-
-    const questionColumns: ExportColumn[] = [];
-    questionIds.forEach((qid, i) => {
-      const n = i + 1;
-      const stem = truncateStem(stemById.get(qid) ?? `Question ${n}`);
-      questionColumns.push(
-        { header: `Q${n}: ${stem}`, key: `q_${qid}_result`, width: 24 },
-        { header: `Q${n} Time (s)`, key: `q_${qid}_time`, width: 12 },
-      );
-    });
-
-    const columns = [...FIXED_EXPORT_COLUMNS, ...questionColumns];
-    const rows = subject.attempts.map((a) => {
-      const pf = passFail(a.score, a.maxScore, a.assessment.passingScore);
-      const byQ = new Map(a.responses.map((r) => [r.questionId, r]));
-      const row: Record<string, unknown> = {
-        registrationId: a.student.registrationId,
-        studentName: a.student.name,
-        email: a.student.email,
-        phone: a.student.phone,
-        grade: a.student.grade.label,
-        assessment: a.assessment.name,
-        startedAt: a.startedAt.toISOString(),
-        endedAt: a.submittedAt?.toISOString() ?? '',
-        autoSubmitted: a.autoSubmitted ? 'Yes' : 'No',
-        score: roundScore(a.score),
-        maxScore: roundScore(a.maxScore),
-        scorePct: exportScorePct(a.score, a.maxScore),
-        result: resultLabel(pf),
-      };
-      for (const qid of questionIds) {
-        const r = byQ.get(qid);
-        row[`q_${qid}_result`] = r ? correctnessLabel(r.isCorrect) : '';
-        row[`q_${qid}_time`] = r ? Math.round(r.timeSpentMs / 1000) : '';
-      }
-      return row;
-    });
-
-    return { name: sheetNames[idx]!, columns, rows };
-  });
-
-  return { fileName, sheets };
+  await workbook.commit();
 }

@@ -1,16 +1,15 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import bcrypt from 'bcryptjs';
-import ExcelJS from 'exceljs';
 import { prisma } from '../../lib/prisma.js';
 import { AppError } from '../../lib/errors.js';
 import { validateBody } from '../../middleware/validate.js';
 import { AuthedRequest, requireAuth, requireAdmin } from '../../middleware/auth.js';
 import {
-  buildExportWorkbookData,
   getFilters,
   getStudentReport,
   listReports,
+  streamExportWorkbook,
   type ReportListType,
 } from './service.js';
 
@@ -173,30 +172,21 @@ reportsRouter.get('/export', async (req: AuthedRequest, res, next) => {
       throw new AppError(400, 'Only Excel export is supported');
     }
 
-    const { fileName, sheets } = await buildExportWorkbookData(schoolId, {
-      assessmentId: req.query.assessmentId ? String(req.query.assessmentId) : undefined,
-      gradeId: req.query.gradeId ? String(req.query.gradeId) : undefined,
-      subjectId: req.query.subjectId ? String(req.query.subjectId) : undefined,
-    });
-
-    const wb = new ExcelJS.Workbook();
-    for (const sheet of sheets) {
-      const ws = wb.addWorksheet(sheet.name);
-      ws.columns = sheet.columns.map((c) => ({
-        header: c.header,
-        key: c.key,
-        width: c.width,
-      }));
-      sheet.rows.forEach((row) => ws.addRow(row));
-      ws.views = [{ state: 'frozen', ySplit: 1 }];
-    }
-
-    const safeFileName = fileName.replace(/"/g, '');
-    res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
-    res.setHeader('Content-Disposition', `attachment; filename="${safeFileName}"`);
-    await wb.xlsx.write(res);
-    return res.end();
+    await streamExportWorkbook(
+      schoolId,
+      {
+        assessmentId: req.query.assessmentId ? String(req.query.assessmentId) : undefined,
+        gradeId: req.query.gradeId ? String(req.query.gradeId) : undefined,
+        subjectId: req.query.subjectId ? String(req.query.subjectId) : undefined,
+      },
+      res,
+    );
   } catch (err) {
+    if (res.headersSent) {
+      console.error('[reports-export]', err);
+      if (!res.destroyed) res.destroy();
+      return;
+    }
     next(err);
   }
 });

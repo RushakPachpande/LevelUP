@@ -182,6 +182,8 @@ sudo nginx -t && sudo systemctl reload nginx
 
 **Do not** edit other apps’ server blocks. Never reload if `nginx -t` fails.
 
+Large report Excel exports (`GET /api/reports/export`) need the dedicated nginx location with `proxy_read_timeout` / `proxy_send_timeout` of **600s** (see the API conf example). Default 120s elsewhere is fine.
+
 TLS (same pattern as your other sites):
 
 ```bash

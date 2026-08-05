@@ -138,6 +138,7 @@ export function ReportsPage() {
   const [limit, setLimit] = useState(20);
   const [selectedStudentId, setSelectedStudentId] = useState<string | null>(null);
   const [exportConfirmOpen, setExportConfirmOpen] = useState(false);
+  const [exportGeneratingOpen, setExportGeneratingOpen] = useState(false);
   const [exporting, setExporting] = useState(false);
   const [pruneOpen, setPruneOpen] = useState(false);
   const [prunePassword, setPrunePassword] = useState('');
@@ -240,6 +241,8 @@ export function ReportsPage() {
   });
 
   async function downloadExcel() {
+    setExportConfirmOpen(false);
+    setExportGeneratingOpen(true);
     setExporting(true);
     try {
       const params = new URLSearchParams({ format: 'xlsx' });
@@ -261,11 +264,11 @@ export function ReportsPage() {
       a.click();
       URL.revokeObjectURL(url);
       toast.success('Exported Excel');
-      setExportConfirmOpen(false);
     } catch {
       toast.error('Export failed');
     } finally {
       setExporting(false);
+      setExportGeneratingOpen(false);
     }
   }
 
@@ -308,11 +311,46 @@ export function ReportsPage() {
           if (!exporting) setExportConfirmOpen(open);
         }}
         title="Export Excel report?"
-        description="Download an Excel file for the current report filters (one sheet per subject)."
+        description={
+          <>
+            <span>
+              Download an Excel file for the current report filters (one sheet per subject).
+            </span>
+            {!assessmentId ? (
+              <span className="mt-2 block text-amber-700 dark:text-amber-400">
+                No assessment selected — the export may include all assessments and take several
+                minutes for large classes.
+              </span>
+            ) : null}
+          </>
+        }
         confirmLabel="Export"
         loading={exporting}
         onConfirm={downloadExcel}
       />
+
+      <AlertDialog
+        open={exportGeneratingOpen}
+        onOpenChange={() => {
+          /* Non-dismissible while generating */
+        }}
+      >
+        <AlertDialogContent
+          onEscapeKeyDown={(e) => e.preventDefault()}
+          onPointerDownOutside={(e) => e.preventDefault()}
+          onInteractOutside={(e) => e.preventDefault()}
+        >
+          <AlertDialogHeader>
+            <AlertDialogTitle>Generating report…</AlertDialogTitle>
+            <AlertDialogDescription>
+              This can take several minutes for large classes. Please keep this tab open.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <div className="flex justify-center py-4">
+            <Loader2 className="h-8 w-8 animate-spin text-muted-foreground" aria-hidden />
+          </div>
+        </AlertDialogContent>
+      </AlertDialog>
 
       <AlertDialog
         open={pruneOpen}

@@ -25,6 +25,7 @@ export function createApp() {
     cors({
       origin: env.CORS_ORIGIN.split(',').map((s) => s.trim()),
       credentials: true,
+      exposedHeaders: ['Content-Disposition'],
     }),
   );
   app.use(cookieParser());
