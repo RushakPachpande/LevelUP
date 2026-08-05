@@ -13,6 +13,7 @@ See [HOW-TO-RUN.md](HOW-TO-RUN.md) for local setup.
 
 - [docs/PRD.md](docs/PRD.md)
 - [docs/BRD (RAW IDEA).md](docs/BRD%20(RAW%20IDEA).md)
+- [docs/ASSESSMENT-SESSION-TRACKING.md](docs/ASSESSMENT-SESSION-TRACKING.md) — historical heartbeat / beacon / timer modes / tab tracking (for future restore)
 - [docs/Configurable Assessment Timer Behaviour.md](docs/Configurable%20Assessment%20Timer%20Behaviour.md) — historical; superseded by behaviour below
 - [docs/PRODUCTION-HOSTING.md](docs/PRODUCTION-HOSTING.md) — production VPS + nginx
 

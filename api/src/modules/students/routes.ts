@@ -191,7 +191,7 @@ studentsRouter.post('/import', upload.single('file'), async (req: AuthedRequest,
       }));
     } else if (name.endsWith('.xlsx') || name.endsWith('.xls')) {
       const wb = new ExcelJS.Workbook();
-      await wb.xlsx.load(Buffer.from(req.file.buffer));
+      await wb.xlsx.load(Buffer.from(req.file.buffer) as unknown as Parameters<typeof wb.xlsx.load>[0]);
 
       const ws = wb.worksheets[0];
       const header: string[] = [];

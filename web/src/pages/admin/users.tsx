@@ -418,7 +418,9 @@ export function UsersPage() {
         confirmLabel="Deactivate"
         variant="destructive"
         loading={toggleMut.isPending}
-        onConfirm={() => deactivateTarget && toggleMut.mutate(deactivateTarget)}
+        onConfirm={() => {
+          if (deactivateTarget) toggleMut.mutate(deactivateTarget);
+        }}
       />
     </div>
   );

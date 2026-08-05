@@ -11,6 +11,36 @@ export default defineConfig({
       '@': path.resolve(import.meta.dirname ?? path.dirname(fileURLToPath(import.meta.url)), './src'),
     },
   },
+  build: {
+    rolldownOptions: {
+      output: {
+        codeSplitting: {
+          groups: [
+            {
+              name: 'react-vendor',
+              test: /node_modules[\\/](react|react-dom|react-router|scheduler)([\\/]|$)/,
+            },
+            {
+              name: 'query',
+              test: /node_modules[\\/]@tanstack[\\/]react-query/,
+            },
+            {
+              name: 'motion',
+              test: /node_modules[\\/](framer-motion|motion)([\\/]|$)/,
+            },
+            {
+              name: 'radix',
+              test: /node_modules[\\/](@radix-ui|radix-ui)([\\/]|$)/,
+            },
+            {
+              name: 'date',
+              test: /node_modules[\\/](date-fns|react-day-picker)([\\/]|$)/,
+            },
+          ],
+        },
+      },
+    },
+  },
   server: {
     port: 5173,
     proxy: {

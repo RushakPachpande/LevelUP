@@ -833,7 +833,9 @@ export function SettingsPage() {
         confirmLabel="Deactivate"
         variant="destructive"
         loading={toggleGrade.isPending}
-        onConfirm={() => deactivateGrade && toggleGrade.mutate(deactivateGrade)}
+        onConfirm={() => {
+          if (deactivateGrade) toggleGrade.mutate(deactivateGrade);
+        }}
       />
       <ConfirmDialog
         open={!!deactivateSubject}
@@ -843,7 +845,9 @@ export function SettingsPage() {
         confirmLabel="Deactivate"
         variant="destructive"
         loading={toggleSubject.isPending}
-        onConfirm={() => deactivateSubject && toggleSubject.mutate(deactivateSubject)}
+        onConfirm={() => {
+          if (deactivateSubject) toggleSubject.mutate(deactivateSubject);
+        }}
       />
     </div>
   );
