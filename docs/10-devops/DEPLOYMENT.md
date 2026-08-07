@@ -11,14 +11,14 @@ Related: [BUILD_PROCESS.md](./BUILD_PROCESS.md) · [ENVIRONMENT_VARIABLES.md](./
 | Public URL | Role |
 |------------|------|
 | `https://levelup.fureinc.com` | Azure Static Web App — student SPA (`levelup-client`) |
-| `https://admin.fureinc.com` | Azure Static Web App — admin SPA (`levelup-admin`) |
-| `https://api.fureinc.com` | VM nginx → `127.0.0.1:3000` (Node API via **pm2**, single instance) |
+| `https://admin.levelup.fureinc.com` | Azure Static Web App — admin SPA (`levelup-admin`) |
+| `https://api.levelup.fureinc.com` | VM nginx → `127.0.0.1:3000` (Node API via **pm2**, single instance) |
 
 ```text
 Browser
-  → Azure SWA (levelup.fureinc.com / admin.fureinc.com)
-       → fetch VITE_API_URL (https://api.fureinc.com) with credentials
-  → nginx TLS on VM (api.fureinc.com)
+  → Azure SWA (levelup.fureinc.com / admin.levelup.fureinc.com)
+       → fetch VITE_API_URL (https://api.levelup.fureinc.com) with credentials
+  → nginx TLS on VM (api.levelup.fureinc.com)
        → proxy_pass http://127.0.0.1:3000
             → pm2 (levelup-api) → Postgres → uploads/
 ```
@@ -35,7 +35,7 @@ Keep API and both SPAs under `fureinc.com` so refresh cookies (`SameSite=Lax`) w
 |------|--------|
 | GitHub monorepo | One repo containing `api/`, `levelup-client/`, `levelup-admin/` |
 | Ubuntu VM | Existing nginx OK (other apps e.g. port 4000 untouched) |
-| DNS | `api.fureinc.com` → VM; SWA custom domains for `levelup` / `admin` |
+| DNS | `api.levelup.fureinc.com` → VM; SWA custom domains for `levelup` / `admin` |
 | Azure | Two Static Web Apps; deploy tokens in GitHub secrets (see [CI_CD.md](./CI_CD.md)) |
 | Node.js | **24 LTS** on VM (`node -v`; see root `.nvmrc`) |
 | Docker | Optional — Postgres via root `docker-compose.yml` |
@@ -50,7 +50,7 @@ Local development remains [LOCAL_SETUP.md](./LOCAL_SETUP.md) / root `HOW-TO-RUN.
 Example layout:
 
 ```text
-/var/www/levelup/
+/var/www/html/LevelUP/
   api/
   deploy/
   docker-compose.yml   # optional, if DB is on this host
@@ -59,9 +59,9 @@ Example layout:
 Frontends are **not** required on the VM when using Azure SWA.
 
 ```bash
-sudo mkdir -p /var/www/levelup
+sudo mkdir -p /var/www/html/LevelUP
 # clone or sync the monorepo (at least api/ and deploy/)
-sudo chown -R "$USER":www-data /var/www/levelup
+sudo chown -R "$USER":www-data /var/www/html/LevelUP
 ```
 
 ---
@@ -89,7 +89,7 @@ Confirm Postgres is not bound on a public interface unintentionally.
 ## 5. Configure and build the API
 
 ```bash
-cd /var/www/levelup/api
+cd /var/www/html/LevelUP/api
 cp .env.example .env
 # edit .env
 ```
@@ -102,8 +102,8 @@ HOST=127.0.0.1
 PORT=3000
 DATABASE_URL=postgresql://levelup:YOUR_PASSWORD@127.0.0.1:5432/levelup?schema=public
 JWT_SECRET=use-a-long-random-secret-at-least-16-chars
-CORS_ORIGIN=https://levelup.fureinc.com,https://admin.fureinc.com
-UPLOAD_DIR=/var/www/levelup/api/uploads
+CORS_ORIGIN=https://levelup.fureinc.com,https://admin.levelup.fureinc.com
+UPLOAD_DIR=/var/www/html/LevelUP/api/uploads
 ```
 
 Optional: `OPENROUTER_API_KEY`, `OPENROUTER_MODEL` (see `api/.env.example`).
@@ -143,7 +143,7 @@ curl -sS http://127.0.0.1:3000/health
 Sample: [`deploy/ecosystem.config.cjs`](../../deploy/ecosystem.config.cjs)
 
 ```bash
-cd /var/www/levelup
+cd /var/www/html/LevelUP
 # ensure api/.env exists and dist/ is built
 pm2 start deploy/ecosystem.config.cjs
 pm2 save
@@ -172,8 +172,8 @@ Sample unit: [`deploy/levelup-api.service.example`](../../deploy/levelup-api.ser
 2. Add GitHub secrets (see [CI_CD.md](./CI_CD.md)):
    - `AZURE_STATIC_WEB_APPS_API_TOKEN_CLIENT`
    - `AZURE_STATIC_WEB_APPS_API_TOKEN_ADMIN`
-3. Workflows build with Node **24** and `VITE_API_URL=https://api.fureinc.com`, then upload `dist` with `skip_app_build: true` (avoids Oryx Node mismatches).
-4. Attach custom domains: `levelup.fureinc.com`, `admin.fureinc.com`.
+3. Workflows build with Node **24** and `VITE_API_URL=https://api.levelup.fureinc.com`, then upload `dist` with `skip_app_build: true` (avoids Oryx Node mismatches).
+4. Attach custom domains: `levelup.fureinc.com`, `admin.levelup.fureinc.com`.
 5. SPA deep links use `public/staticwebapp.config.json` (copied into `dist` by Vite).
 
 `VITE_API_URL` is baked at **build** time — change the workflow env and redeploy if the API origin changes.
@@ -184,16 +184,16 @@ Sample unit: [`deploy/levelup-api.service.example`](../../deploy/levelup-api.ser
 
 Sample: [`deploy/nginx/api.levelup.conf.example`](../../deploy/nginx/api.levelup.conf.example)
 
-- `server_name api.fureinc.com`
+- `server_name api.levelup.fureinc.com`
 - `client_max_body_size 20m`
 - `/api/reports/export` timeouts **600s**; default proxy timeout **120s**
 - Forward `X-Forwarded-Proto` / `X-Forwarded-For` / `Host`
 
 ```bash
-sudo cp /var/www/levelup/deploy/nginx/api.levelup.conf.example /etc/nginx/sites-available/api.levelup
+sudo cp /var/www/html/LevelUP/deploy/nginx/api.levelup.conf.example /etc/nginx/sites-available/api.levelup
 sudo ln -sf /etc/nginx/sites-available/api.levelup /etc/nginx/sites-enabled/api.levelup
 sudo nginx -t && sudo systemctl reload nginx
-sudo certbot --nginx -d api.fureinc.com
+sudo certbot --nginx -d api.levelup.fureinc.com
 ```
 
 **Do not** edit other apps’ server blocks. Never reload if `nginx -t` fails.
@@ -205,8 +205,8 @@ SPA nginx blocks in [`deploy/nginx/levelup.conf.example`](../../deploy/nginx/lev
 ## 9. Verify
 
 1. Other sites on this VPS still work (e.g. app on port 4000).
-2. `https://api.fureinc.com/health` — `{ ok: true, service: "levelup-api", ... }`.
-3. `https://levelup.fureinc.com` and `https://admin.fureinc.com` load.
+2. `https://api.levelup.fureinc.com/health` — `{ ok: true, service: "levelup-api", ... }`.
+3. `https://levelup.fureinc.com` and `https://admin.levelup.fureinc.com` load.
 4. Student login; hard refresh — session remains (refresh cookie on API host).
 5. Admin login; same refresh check.
 6. Upload an image; still available after `pm2 restart levelup-api`.
@@ -220,7 +220,7 @@ SPA nginx blocks in [`deploy/nginx/levelup.conf.example`](../../deploy/nginx/lev
 **API (VM):**
 
 ```bash
-cd /var/www/levelup
+cd /var/www/html/LevelUP
 # pull / sync new code
 
 cd api
@@ -239,7 +239,7 @@ pm2 restart levelup-api
 | Data | Location |
 |------|----------|
 | Database | Postgres volume / `pg_dump` |
-| Uploads | `UPLOAD_DIR` (e.g. `/var/www/levelup/api/uploads`) |
+| Uploads | `UPLOAD_DIR` (e.g. `/var/www/html/LevelUP/api/uploads`) |
 
 ```bash
 docker compose exec -T db pg_dump -U levelup levelup > levelup-backup.sql
@@ -254,7 +254,7 @@ pm2 delete levelup-api
 pm2 save
 sudo rm -f /etc/nginx/sites-enabled/api.levelup
 sudo nginx -t && sudo systemctl reload nginx
-# optional: remove sites-available and /var/www/levelup
+# optional: remove sites-available and /var/www/html/LevelUP
 # delete or stop the two Azure Static Web Apps in the portal
 ```
 
@@ -267,7 +267,7 @@ Other apps on the VM remain untouched.
 | Symptom | Check |
 |---------|--------|
 | 502 on API hostname | `pm2 status`; `curl http://127.0.0.1:3000/health` |
-| CORS / login refresh fails | `CORS_ORIGIN` exact SWA origins; SPA rebuilt with `VITE_API_URL=https://api.fureinc.com` |
+| CORS / login refresh fails | `CORS_ORIGIN` exact SWA origins; SPA rebuilt with `VITE_API_URL=https://api.levelup.fureinc.com` |
 | Cookies not sent | API must be under `fureinc.com`; `NODE_ENV=production`; HTTPS; `X-Forwarded-Proto` |
 | SPA blank on deep links | `staticwebapp.config.json` in deployed `dist` |
 | Permission denied on uploads | process user can write `UPLOAD_DIR` |

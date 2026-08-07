@@ -36,7 +36,7 @@ jobs:
       - name: Install and build
         working-directory: levelup-client
         env:
-          VITE_API_URL: https://api.fureinc.com
+          VITE_API_URL: https://api.levelup.fureinc.com
         run: |
           npm ci
           npm run build

@@ -14,9 +14,9 @@ Wants=network-online.target
 Type=simple
 User=www-data
 Group=www-data
-WorkingDirectory=/var/www/levelup/api
+WorkingDirectory=/var/www/html/LevelUP/api
 Environment=NODE_ENV=production
-EnvironmentFile=/var/www/levelup/api/.env
+EnvironmentFile=/var/www/html/LevelUP/api/.env
 ExecStart=/usr/bin/node dist/index.js
 Restart=always
 RestartSec=5

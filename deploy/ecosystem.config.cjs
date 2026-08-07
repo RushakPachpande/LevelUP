@@ -1,7 +1,7 @@
 /**
  * pm2 process file for LevelUp API (production).
  *
- * On the VM (from /var/www/levelup):
+ * On the VM (from /var/www/html/LevelUP):
  *   cd api && npm ci && npx prisma migrate deploy && npm run build
  *   pm2 start ../deploy/ecosystem.config.cjs
  *   pm2 save && pm2 startup
@@ -14,7 +14,7 @@ module.exports = {
   apps: [
     {
       name: 'levelup-api',
-      cwd: '/var/www/levelup/api',
+      cwd: '/var/www/html/LevelUP/api',
       script: 'dist/index.js',
       instances: 1,
       exec_mode: 'fork',

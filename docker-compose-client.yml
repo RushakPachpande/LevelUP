@@ -1,0 +1,27 @@
+# REFERENCE ONLY — not used in production.
+# Production student SPA is Azure Static Web Apps (levelup.fureinc.com).
+#
+# Optional Docker/nginx path if you ever host the SPA on the VM instead of SWA:
+#   docker compose -f docker-compose-client.yml up -d --build
+#   VITE_API_URL defaults to https://api.levelup.fureinc.com (baked at build time)
+#   Serves http://127.0.0.1:8080
+
+name: levelup-client
+
+services:
+  client:
+    build:
+      context: ./levelup-client
+      dockerfile: Dockerfile
+      args:
+        VITE_API_URL: ${VITE_API_URL:-https://api.levelup.fureinc.com}
+    container_name: levelup-client
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8080:80"
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1/"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+      start_period: 5s

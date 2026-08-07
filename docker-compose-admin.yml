@@ -1,0 +1,27 @@
+# REFERENCE ONLY — not used in production.
+# Production admin SPA is Azure Static Web Apps (admin.levelup.fureinc.com).
+#
+# Optional Docker/nginx path if you ever host the SPA on the VM instead of SWA:
+#   docker compose -f docker-compose-admin.yml up -d --build
+#   VITE_API_URL defaults to https://api.levelup.fureinc.com (baked at build time)
+#   Serves http://127.0.0.1:8081
+
+name: levelup-admin
+
+services:
+  admin:
+    build:
+      context: ./levelup-admin
+      dockerfile: Dockerfile
+      args:
+        VITE_API_URL: ${VITE_API_URL:-https://api.levelup.fureinc.com}
+    container_name: levelup-admin
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8081:80"
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1/"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+      start_period: 5s

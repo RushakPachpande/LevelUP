@@ -1,17 +1,17 @@
 # API — add as a NEW site only. Do not change other server blocks.
-# Production: Azure Static Web Apps host levelup.fureinc.com and admin.fureinc.com;
+# Production: Azure Static Web Apps host levelup.fureinc.com and admin.levelup.fureinc.com;
 # this nginx site only reverse-proxies the LevelUp API.
 # Prerequisite: LevelUp API listening on 127.0.0.1:3000 (pm2; see deploy/ecosystem.config.cjs).
 # 1. sudo cp deploy/nginx/api.levelup.conf.example /etc/nginx/sites-available/api.levelup
-# 2. Confirm server_name (default api.fureinc.com)
+# 2. Confirm server_name (default api.levelup.fureinc.com)
 # 3. sudo ln -s /etc/nginx/sites-available/api.levelup /etc/nginx/sites-enabled/
 # 4. sudo nginx -t && sudo systemctl reload nginx
-# 5. sudo certbot --nginx -d api.fureinc.com
+# 5. sudo certbot --nginx -d api.levelup.fureinc.com
 
 server {
     listen 80;
     listen [::]:80;
-    server_name api.fureinc.com;
+    server_name api.levelup.fureinc.com;
 
     client_max_body_size 20m;
 

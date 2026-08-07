@@ -1,0 +1,130 @@
+# LevelUP Frontend Nginx Configuration for http2
+#
+# Domains:
+#   https://levelup.fureinc.com  -> Student SPA
+#   https://admin.levelup.fureinc.com    -> Admin SPA
+#
+# This file is intended to be copied to: /etc/nginx/conf.d/levelup.http2.conf
+#
+# Deployment steps:
+#
+# 1. Copy: sudo cp /var/www/html/LevelUP/levelup.http2.conf.example /etc/nginx/conf.d/levelup.http2.conf
+#
+# 2. Verify paths:
+#    /var/www/html/LevelUP/levelup-client/dist
+#    /var/www/html/LevelUP/levelup-admin/dist
+#
+# 3. Test: sudo nginx -t
+#
+# 4. Reload: sudo systemctl reload nginx
+#
+# 5. After DNS points to this VPS, generate SSL:
+#
+#    sudo certbot --nginx \
+#    -d levelup.fureinc.com \
+#    -d admin.levelup.fureinc.com
+#
+# Certbot will add SSL certificate directives automatically.
+
+
+############################################
+# HTTP -> HTTPS Redirect
+############################################
+server {
+    listen 80;
+    listen [::]:80;
+    server_name levelup.fureinc.com;
+    return 301 https://$host$request_uri;
+}
+
+server {
+    listen 80;
+    listen [::]:80;
+    server_name admin.levelup.fureinc.com;
+    return 301 https://$host$request_uri;
+}
+
+
+############################################
+# Student Frontend
+############################################
+server {
+    listen 443 ssl;
+    listen [::]:443 ssl;
+    http2 on;
+    server_name levelup.fureinc.com;
+    
+    # Certbot manages these files
+    ssl_certificate /etc/letsencrypt/live/levelup.fureinc.com/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/levelup.fureinc.com/privkey.pem;
+
+    root /var/www/html/LevelUP/levelup-client/dist;
+    index index.html;
+
+    # SPA routing support
+    location / {
+        try_files $uri $uri/ /index.html;
+    }
+
+    # Static assets
+    # Vite/Webpack hashed assets can be cached safely.
+    location /assets/ {
+        try_files $uri =404;
+        expires 1y;
+        add_header Cache-Control "public, immutable";
+        access_log off;
+    }
+
+    # Security headers
+    add_header X-Content-Type-Options "nosniff" always;
+    add_header X-Frame-Options "SAMEORIGIN" always;
+    add_header Referrer-Policy "strict-origin-when-cross-origin" always;
+    add_header Strict-Transport-Security "max-age=31536000; includeSubDomains" always;
+
+    ssl_protocols TLSv1.2 TLSv1.3;
+    ssl_prefer_server_ciphers off;
+    ssl_session_timeout 1d;
+    ssl_session_cache shared:SSL:10m;
+}
+
+
+############################################
+# Admin Frontend
+############################################
+server {
+    listen 443 ssl;
+    listen [::]:443 ssl;
+    http2 on;
+    server_name admin.levelup.fureinc.com;
+
+    # These paths are added by Certbot.
+    ssl_certificate /etc/letsencrypt/live/admin.levelup.fureinc.com/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/admin.levelup.fureinc.com/privkey.pem;
+    
+    root /var/www/html/LevelUP/levelup-admin/dist;
+    index index.html;
+
+    # SPA routing support
+    location / {
+        try_files $uri $uri/ /index.html;
+    }
+
+    # Static assets
+    location /assets/ {
+        try_files $uri =404;
+        expires 1y;
+        add_header Cache-Control "public, immutable";
+        access_log off;
+    }
+
+    # Security headers
+    add_header X-Content-Type-Options "nosniff" always;
+    add_header X-Frame-Options "SAMEORIGIN" always;
+    add_header Referrer-Policy "strict-origin-when-cross-origin" always;
+    add_header Strict-Transport-Security "max-age=31536000; includeSubDomains" always;
+
+    ssl_protocols TLSv1.2 TLSv1.3;
+    ssl_prefer_server_ciphers off;
+    ssl_session_timeout 1d;
+    ssl_session_cache shared:SSL:10m;
+}

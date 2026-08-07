@@ -1,24 +1,50 @@
 services:
   db:
-    image: postgres:16-alpine
+    image: postgres:16.4-alpine
+    container_name: levelup-postgres
+
     restart: unless-stopped
+
+    stop_grace_period: 60s
+
     environment:
-      POSTGRES_USER: levelup
-      POSTGRES_PASSWORD: E!NVx6xe2p5L
-      POSTGRES_DB: levelup
-    # Bind localhost only so Postgres is not reachable from the public internet.
+      POSTGRES_USER: ${POSTGRES_USER:-levelup}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-levelup}
+      POSTGRES_DB: ${POSTGRES_DB:-levelup}
+      TZ: Asia/Kolkata
+
+      # Keeps PostgreSQL data inside a subdirectory
+      # This helps with safer volume upgrades
+      PGDATA: /var/lib/postgresql/data/pgdata
+
+    # Accessible only from this machine
+    # Backend (PM2/local development) connects using localhost:5432
     ports:
       - "127.0.0.1:5432:5432"
+
     volumes:
-      - pgdata:/var/lib/postgresql/data
+      - levelup_postgres_data:/var/lib/postgresql/data
+
+    shm_size: 256mb
+
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U levelup -d levelup"]
-      interval: 5s
+      test:
+        [
+          "CMD-SHELL",
+          "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"
+        ]
+      interval: 10s
       timeout: 5s
       retries: 10
+      start_period: 30s
 
-  # Future: api and frontend services for production Docker.
-  # Local-first workflow runs api/, levelup-client/ and levelup-admin/ on the host with Node 24.
+    logging:
+      driver: json-file
+      options:
+        max-size: "50m"
+        max-file: "5"
+
 
 volumes:
-  pgdata:
+  levelup_postgres_data:
+    name: levelup-postgres-data
