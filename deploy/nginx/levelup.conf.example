@@ -1,15 +1,21 @@
-# Frontends (student + admin SPAs) — add as NEW sites only. Do not change other server blocks.
+# LEGACY / OPTIONAL — student + admin SPAs on the same VPS.
+# Production hosting serves frontends on Azure Static Web Apps:
+#   https://levelup.fureinc.com  (levelup-client)
+#   https://admin.fureinc.com    (levelup-admin)
+# Prefer those SWAs; only use these nginx blocks if you intentionally host
+# static builds on the VM instead of Azure.
+#
 # 1. sudo cp deploy/nginx/levelup.conf.example /etc/nginx/sites-available/levelup
 # 2. Edit root paths and server_name
 # 3. sudo ln -s /etc/nginx/sites-available/levelup /etc/nginx/sites-enabled/
 # 4. sudo nginx -t && sudo systemctl reload nginx
-# 5. sudo certbot --nginx -d levelup.mydomain.com -d admin.levelup.mydomain.com
+# 5. sudo certbot --nginx -d levelup.fureinc.com -d admin.fureinc.com
 
 # levelup-client (students)
 server {
     listen 80;
     listen [::]:80;
-    server_name levelup.mydomain.com;
+    server_name levelup.fureinc.com;
 
     root /var/www/levelup/levelup-client/dist;
     index index.html;
@@ -30,7 +36,7 @@ server {
 server {
     listen 80;
     listen [::]:80;
-    server_name admin.levelup.mydomain.com;
+    server_name admin.fureinc.com;
 
     root /var/www/levelup/levelup-admin/dist;
     index index.html;

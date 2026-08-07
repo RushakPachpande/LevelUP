@@ -2,76 +2,84 @@
 
 ## Status
 
-**Continuous Integration and Continuous Deployment are not implemented in the current LevelUP project.**
-
-### Evidence
-
-| Check | Result |
-|-------|--------|
-| `.github/workflows/**` | **None** (no GitHub Actions workflows in repo) |
-| Other CI configs (GitLab CI, Circle, Jenkinsfile, Azure Pipelines, Buildkite) | **Not found** at repository root for LevelUP runtime apps |
-| `api` / `web` scripts that publish or deploy | **Absent** — no `deploy` npm script |
-| Automated deploy to VPS | Manual steps only ([DEPLOYMENT.md](./DEPLOYMENT.md)) |
+| Pipeline | Status |
+|----------|--------|
+| Azure Static Web Apps (client + admin) | **Implemented** — GitHub Actions under `.github/workflows/` |
+| API deploy to Ubuntu VM | **Manual** — pm2 + nginx ([DEPLOYMENT.md](./DEPLOYMENT.md)) |
+| Full CI (api test/build on every PR) | **Not implemented** |
 
 Root `package.json` exposes only `db:up` / `db:down`.
 
 ---
 
-## What exists instead (manual pipeline)
+## Frontend CD (Azure Static Web Apps)
 
-Operators follow a **manual** sequence documented in hosting notes:
+Workflows (monorepo, Node **24**, Oryx app build skipped):
 
-1. Sync/clone code to VPS  
-2. `api`: `npm ci` → `npx prisma migrate deploy` → `npm run build` → `systemctl restart levelup-api`  
-3. `web`: `npm ci` → `VITE_API_URL=… npm run build`  
-4. Smoke: `/health`, SPA, login  
+| Workflow | App | Secret |
+|----------|-----|--------|
+| [`.github/workflows/azure-static-web-apps-client.yml`](../../.github/workflows/azure-static-web-apps-client.yml) | `levelup-client` | `AZURE_STATIC_WEB_APPS_API_TOKEN_CLIENT` |
+| [`.github/workflows/azure-static-web-apps-admin.yml`](../../.github/workflows/azure-static-web-apps-admin.yml) | `levelup-admin` | `AZURE_STATIC_WEB_APPS_API_TOKEN_ADMIN` |
 
-Sample infra-as-files (not CI):
+Each workflow:
 
-- `deploy/nginx/levelup.conf.example`
-- `deploy/nginx/api.levelup.conf.example`
-- `deploy/levelup-api.service.example`
+1. Triggers on `main` (and PRs) with path filters for that app.
+2. `actions/setup-node@v4` with `node-version: "24"`.
+3. `npm ci` + `npm run build` with `VITE_API_URL=https://api.fureinc.com`.
+4. Deploys `*/dist` via `Azure/static-web-apps-deploy@v1` with `skip_app_build: true`.
+
+### One-time Azure / GitHub setup
+
+1. Push this monorepo to GitHub.
+2. Create two Static Web Apps (student + admin). Prefer “Other” / bring-your-own workflow if Azure would generate a conflicting file — then paste each deployment token into the matching GitHub secret above.
+3. Map custom domains: `levelup.fureinc.com`, `admin.fureinc.com`.
+4. Confirm a green Actions run after push.
+
+If Azure auto-creates a workflow on connect, replace or disable it so only the repo workflows above deploy (avoids double deploys / wrong `app_location`).
 
 ---
 
-## Local quality gates (optional, not CI)
+## API CD (manual on VM)
+
+Operators:
+
+1. Sync/clone code to `/var/www/levelup` (at least `api/` + `deploy/`).
+2. `api`: `npm ci` → `npx prisma migrate deploy` → `npm run build` → `pm2 restart levelup-api`.
+3. Smoke: `https://api.fureinc.com/health`, SPA login + refresh.
+
+Infra samples (not CI):
+
+- `deploy/ecosystem.config.cjs` — **preferred** (pm2, single instance)
+- `deploy/nginx/api.levelup.conf.example`
+- `deploy/levelup-api.service.example` — systemd alternative
+- `deploy/nginx/levelup.conf.example` — legacy SPA-on-VPS only
+
+Do **not** run multiple API instances without redesigning the attempt sweeper.
+
+---
+
+## Local quality gates (optional)
 
 | Gate | Command | Wired to CI? |
 |------|---------|--------------|
 | API scoring unit tests | `cd api && npm test` | No |
 | API compile | `cd api && npm run build` | No |
-| Web compile + Vite build | `cd web && npm run build` | No |
+| Client compile + Vite build | `cd levelup-client && VITE_API_URL=https://api.fureinc.com npm run build` | Via client SWA workflow |
+| Admin compile + Vite build | `cd levelup-admin && VITE_API_URL=https://api.fureinc.com npm run build` | Via admin SWA workflow |
 
 See [../09-testing/TESTING_STRATEGY.md](../09-testing/TESTING_STRATEGY.md) and [BUILD_PROCESS.md](./BUILD_PROCESS.md).
 
 ---
 
-## Recommended CI for LevelUP-2 (blueprint only)
+## Secrets
 
-The following is a **rebuild recommendation**. It is **not** present in the current repository.
-
-### Suggested GitHub Actions jobs (example shape)
-
-1. **api-test** — Node 24, `npm ci`, `npm test`  
-2. **api-build** — `npm ci`, `npx prisma generate`, `npm run build`  
-3. **web-build** — `npm ci`, `npm run build` (dummy `VITE_API_URL` OK for compile)  
-4. **Optional later** — integration tests against Postgres service container  
-
-### Suggested CD (example shape)
-
-- SSH/rsync to VPS + remote migrate/build/restart **or**
-- Artifact upload of `web/dist` + API release tarball  
-
-Do **not** run multiple API instances without redesigning the attempt sweeper (single-process assumption).
-
-### Secrets for a future CD
-
-| Secret | Use |
-|--------|-----|
-| `DATABASE_URL` / deploy host credentials | Migrate + runtime |
-| `JWT_SECRET` | Already required on server `.env` — do not bake into frontend |
-| `VITE_API_URL` | Web build arg only |
-| `OPENROUTER_API_KEY` | Server `.env` only |
+| Secret / env | Where | Use |
+|--------------|-------|-----|
+| `AZURE_STATIC_WEB_APPS_API_TOKEN_CLIENT` | GitHub Actions secret | Client SWA deploy |
+| `AZURE_STATIC_WEB_APPS_API_TOKEN_ADMIN` | GitHub Actions secret | Admin SWA deploy |
+| `DATABASE_URL` / `JWT_SECRET` / `CORS_ORIGIN` / etc. | VM `api/.env` only | API runtime — never bake into frontend |
+| `VITE_API_URL` | Workflow env (client/admin build) | Absolute API origin `https://api.fureinc.com` |
+| `OPENROUTER_API_KEY` | VM `api/.env` only | AI grading |
 
 Never commit production `.env`. See [ENVIRONMENT_VARIABLES.md](./ENVIRONMENT_VARIABLES.md) and [../08-security/SECRETS_AND_ENV.md](../08-security/SECRETS_AND_ENV.md).
 
@@ -79,6 +87,8 @@ Never commit production `.env`. See [ENVIRONMENT_VARIABLES.md](./ENVIRONMENT_VAR
 
 ## Branch / release process
 
-**Not implemented in current project** as formal protected-branch CI. Development practice is local verification + manual VPS redeploy.
+Frontend: merge to `main` → path-filtered SWA workflows deploy.
 
-Immutable migrations rule still applies when humans (or future CI) apply schema changes: always add a **new** migration under `api/prisma/migrations/` — never edit applied SQL.
+API: deploy manually on the VM after pull/sync.
+
+Immutable migrations rule still applies: always add a **new** migration under `api/prisma/migrations/` — never edit applied SQL.

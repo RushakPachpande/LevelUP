@@ -23,7 +23,9 @@ export function createApp() {
   app.use(helmet({ crossOriginResourcePolicy: { policy: 'cross-origin' } }));
   app.use(
     cors({
-      origin: env.CORS_ORIGIN.split(',').map((s) => s.trim()),
+      origin: env.CORS_ORIGIN.split(',')
+        .map((s) => s.trim())
+        .filter(Boolean),
       credentials: true,
       exposedHeaders: ['Content-Disposition'],
     }),
