@@ -4,10 +4,11 @@ services:
     restart: unless-stopped
     environment:
       POSTGRES_USER: levelup
-      POSTGRES_PASSWORD: levelup
+      POSTGRES_PASSWORD: E!NVx6xe2p5L
       POSTGRES_DB: levelup
+    # Bind localhost only so Postgres is not reachable from the public internet.
     ports:
-      - "5432:5432"
+      - "127.0.0.1:5432:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
