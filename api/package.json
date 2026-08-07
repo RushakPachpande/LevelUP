@@ -13,6 +13,7 @@
     "prisma:migrate": "prisma migrate dev",
     "prisma:deploy": "prisma migrate deploy",
     "prisma:seed": "npx tsx prisma/seed.ts",
+    "prisma:seed:production": "npx tsx prisma/seed-production.ts",
     "db:reset": "prisma migrate reset --force"
   },
   "engines": {

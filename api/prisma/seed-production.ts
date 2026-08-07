@@ -5,6 +5,7 @@
  * Run: npx tsx prisma/seed-production.ts
  * (Does not replace the demo seed at prisma/seed.ts)
  */
+import 'dotenv/config';
 import bcrypt from 'bcryptjs';
 import { PrismaClient, QuestionType } from '@prisma/client';
 
