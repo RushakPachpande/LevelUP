@@ -295,8 +295,10 @@ model SubjectAttempt {
   startedAt       DateTime      @default(now()) @map("started_at")
   deadlineAt      DateTime      @map("deadline_at")
   submittedAt     DateTime?     @map("submitted_at")
-  score           Float?
-  maxScore        Float?
+  /** Count of correct answers (binary grading). */
+  score           Int?
+  /** Total questions in the attempt (= questionOrder length). */
+  maxScore        Int?
   autoSubmitted   Boolean       @default(false) @map("auto_submitted")
   unansweredCount Int           @default(0) @map("unanswered_count")
   createdAt       DateTime      @default(now()) @map("created_at")
@@ -320,9 +322,7 @@ model AttemptResponse {
   answer       Json?
   isCorrect    Boolean? @map("is_correct")
   needsReview  Boolean  @default(false) @map("needs_review")
-  aiScore      Float?   @map("ai_score")
   aiFeedback   String?  @map("ai_feedback")
-  manualScore  Float?   @map("manual_score")
   scoredById   String?  @map("scored_by_id")
   timeSpentMs  Int      @default(0) @map("time_spent_ms")
   answeredAt   DateTime @default(now()) @map("answered_at")

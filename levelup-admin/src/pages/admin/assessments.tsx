@@ -302,7 +302,7 @@ export function AssessmentsPage() {
       },
       {
         key: 'scores',
-        header: 'Scores',
+        header: 'Results',
         className: 'hidden sm:table-cell whitespace-nowrap',
         cell: (a) => (
           <Badge tone={a.showScoresToStudent ? 'success' : 'default'}>
@@ -565,7 +565,7 @@ export function AssessmentsPage() {
                   />
                 </div>
                 <div className="space-y-2">
-                  <Label>Passing score %</Label>
+                  <Label>Pass mark %</Label>
                   <Input
                     type="number"
                     value={form.passingScore}
@@ -601,7 +601,7 @@ export function AssessmentsPage() {
                   [
                     ['shuffleQuestions', 'Shuffle questions'],
                     ['shuffleOptions', 'Shuffle options'],
-                    ['showScoresToStudent', 'Show scores to students'],
+                    ['showScoresToStudent', 'Show results to students'],
                   ] as const
                 ).map(([key, label]) => (
                   <label

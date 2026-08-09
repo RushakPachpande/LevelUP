@@ -196,7 +196,6 @@ export function ReportsPage() {
         responses: {
           id: string;
           answer: unknown;
-          aiScore?: number;
           aiFeedback?: string;
           question: { content: { text?: string }; correctAnswer: unknown };
           attempt: { student: { name: string }; subject: { name: string } };
@@ -205,18 +204,18 @@ export function ReportsPage() {
   });
 
   const scoreMut = useMutation({
-    mutationFn: ({ id, manualScore }: { id: string; manualScore: number }) =>
+    mutationFn: ({ id, isCorrect }: { id: string; isCorrect: boolean }) =>
       api(`/api/reports/responses/${id}/score`, {
         method: 'POST',
         token,
-        body: JSON.stringify({ manualScore }),
+        body: JSON.stringify({ isCorrect }),
       }),
     onSuccess: () => {
-      toast.success('Score saved');
+      toast.success('Marked');
       qc.invalidateQueries({ queryKey: ['review-queue'] });
       qc.invalidateQueries({ queryKey: ['report-list'] });
     },
-    onError: (e: Error) => toast.error(e.message || 'Score failed'),
+    onError: (e: Error) => toast.error(e.message || 'Mark failed'),
   });
 
   const pruneMut = useMutation({
@@ -632,7 +631,7 @@ export function ReportsPage() {
                         <span className="text-muted-foreground"> · {a.subject.name}</span>
                       </p>
                       <p className="mt-0.5 text-sm text-muted-foreground">
-                        {a.score ?? '—'}/{a.maxScore ?? '—'} ({a.pct ?? '—'}%)
+                        Correct {a.score ?? '—'}/{a.maxScore ?? '—'} ({a.pct ?? '—'}%)
                         {a.durationMinutes != null ? ` · ${a.durationMinutes} min` : ''}
                         {a.autoSubmitted ? ' · Auto-submitted' : ''}
                       </p>
@@ -657,7 +656,7 @@ export function ReportsPage() {
                         {a.responses.map((r) => (
                           <TableRow key={r.id}>
                             <TableCell className="max-w-xs font-medium">{r.questionText}</TableCell>
-                            <TableCell className="max-w-sm break-words text-muted-foreground">
+                            <TableCell className="max-w-sm wrap-break-word text-muted-foreground">
                               {formatAnswer(r.answer)}
                             </TableCell>
                             <TableCell className="whitespace-nowrap">
@@ -713,30 +712,15 @@ export function ReportsPage() {
               <p className="mt-2 text-sm">Student: {JSON.stringify(r.answer)}</p>
               <p className="text-sm text-muted-foreground">Expected: {JSON.stringify(r.question.correctAnswer)}</p>
               {r.aiFeedback ? (
-                <p className="mt-1 text-sm text-primary">
-                  AI ({r.aiScore}): {r.aiFeedback}
-                </p>
+                <p className="mt-1 text-sm text-primary">AI: {r.aiFeedback}</p>
               ) : null}
               <div className="mt-3 flex flex-wrap gap-2">
-                <Button size="sm" onClick={() => scoreMut.mutate({ id: r.id, manualScore: 1 })}>
+                <Button size="sm" onClick={() => scoreMut.mutate({ id: r.id, isCorrect: true })}>
                   Mark correct
                 </Button>
-                <Button size="sm" variant="secondary" onClick={() => scoreMut.mutate({ id: r.id, manualScore: 0 })}>
+                <Button size="sm" variant="secondary" onClick={() => scoreMut.mutate({ id: r.id, isCorrect: false })}>
                   Mark incorrect
                 </Button>
-                <form
-                  className="flex gap-2"
-                  onSubmit={(e) => {
-                    e.preventDefault();
-                    const fd = new FormData(e.currentTarget);
-                    scoreMut.mutate({ id: r.id, manualScore: Number(fd.get('score')) });
-                  }}
-                >
-                  <Input name="score" type="number" min={0} max={1} step={0.1} placeholder="0–1" className="w-24" />
-                  <Button size="sm" variant="ghost" type="submit">
-                    Save score
-                  </Button>
-                </form>
               </div>
             </div>
           ))}
@@ -812,7 +796,7 @@ function ReportTable({
           <TableRow className="hover:bg-transparent">
             <TableHead>Student</TableHead>
             <TableHead className="whitespace-nowrap">Reg ID</TableHead>
-            <TableHead className="whitespace-nowrap">Score</TableHead>
+            <TableHead className="whitespace-nowrap">Correct</TableHead>
             <TableHead className="whitespace-nowrap">Result</TableHead>
             <TableHead className="whitespace-nowrap">Time</TableHead>
             <TableHead className="whitespace-nowrap">Status</TableHead>

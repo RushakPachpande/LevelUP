@@ -67,12 +67,8 @@ export async function finalizeAttempt(attemptId: string, autoSubmitted: boolean)
 
   const answered = attempt.responses.length;
   const unanswered = attempt.questionOrder.length - answered;
-  const score = attempt.responses.reduce((sum, r) => {
-    if (r.manualScore != null) return sum + r.manualScore;
-    if (r.aiScore != null) return sum + r.aiScore;
-    if (r.isCorrect) return sum + 1;
-    return sum;
-  }, 0);
+  // Binary grading: each response is correct (1) or not (0). No fractional scores.
+  const score = attempt.responses.reduce((sum, r) => sum + (r.isCorrect ? 1 : 0), 0);
 
   await prisma.subjectAttempt.update({
     where: { id: attemptId },

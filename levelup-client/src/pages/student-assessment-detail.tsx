@@ -150,7 +150,7 @@ export function StudentAssessmentDetailPage() {
         {data ? (
           <div className="space-y-8">
             <section className="overflow-hidden rounded-2xl border border-border bg-card shadow-sm">
-              <div className="border-b border-border bg-gradient-to-br from-secondary/80 to-card px-5 py-6 sm:px-8 sm:py-8">
+              <div className="border-b border-border bg-linear-to-br from-secondary/80 to-card px-5 py-6 sm:px-8 sm:py-8">
                 <div className="flex flex-wrap items-start justify-between gap-4">
                   <div className="max-w-2xl space-y-2">
                     <p className="text-xs font-semibold uppercase tracking-wide text-primary">
@@ -230,7 +230,7 @@ export function StudentAssessmentDetailPage() {
                         <div className="flex shrink-0 flex-wrap items-center gap-3 sm:justify-end">
                           {data.assessment.showScoresToStudent && s.attempt?.score != null ? (
                             <p className="text-sm text-muted-foreground">
-                              Score:{' '}
+                              Correct:{' '}
                               <span className="font-medium text-foreground">
                                 {s.attempt.score}/{s.attempt.maxScore}
                               </span>

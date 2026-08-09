@@ -563,7 +563,7 @@ export function exportScorePct(
   return Math.round((score / maxScore) * 100);
 }
 
-export type ExportColumn = { header: string; key: string; width: number };
+export type ExportColumn = { header: string; key: string; width: number; hidden?: boolean };
 export type ExportFilters = {
   assessmentId?: string;
   gradeId?: string;
@@ -582,15 +582,28 @@ const FIXED_EXPORT_COLUMNS: ExportColumn[] = [
   { header: 'Started At (IST)', key: 'startedAt', width: 22 },
   { header: 'Ended At (IST)', key: 'endedAt', width: 22 },
   { header: 'Total Duration', key: 'duration', width: 14 },
-  { header: 'Browser', key: 'browser', width: 14 },
-  { header: 'Device', key: 'device', width: 16 },
-  { header: 'IP Address', key: 'ipAddress', width: 16 },
   { header: 'Auto Submitted', key: 'autoSubmitted', width: 14 },
-  { header: 'Score', key: 'score', width: 10 },
-  { header: 'Max Score', key: 'maxScore', width: 12 },
-  { header: 'Score %', key: 'scorePct', width: 10 },
+  { header: 'Correct', key: 'score', width: 10 },
+  { header: 'Total', key: 'maxScore', width: 12 },
+  { header: 'Correct %', key: 'scorePct', width: 10 },
   { header: 'Result', key: 'result', width: 10 },
 ];
+
+/** Trailing meta columns — last in the sheet and hidden by default. */
+const TRAILING_EXPORT_COLUMNS: ExportColumn[] = [
+  { header: 'Browser', key: 'browser', width: 14, hidden: true },
+  { header: 'Device', key: 'device', width: 16, hidden: true },
+  { header: 'IP Address', key: 'ipAddress', width: 16, hidden: true },
+];
+
+function toWorksheetColumns(columns: ExportColumn[]) {
+  return columns.map((c) => ({
+    header: c.header,
+    key: c.key,
+    width: c.width,
+    ...(c.hidden ? { hidden: true } : {}),
+  }));
+}
 
 const IST_FORMATTER = new Intl.DateTimeFormat('en-CA', {
   timeZone: 'Asia/Kolkata',
@@ -865,7 +878,7 @@ function buildSubjectSheetSpec(subjectAttempts: ExportAttemptRow[]): {
     );
   });
 
-  const columns = [...FIXED_EXPORT_COLUMNS, ...questionColumns];
+  const columns = [...FIXED_EXPORT_COLUMNS, ...questionColumns, ...TRAILING_EXPORT_COLUMNS];
   const rows = subjectAttempts.map((a) => {
     const pf = passFail(a.score, a.maxScore, a.assessment.passingScore);
     const byQ = new Map(a.responses.map((r) => [r.questionId, r]));
@@ -881,9 +894,6 @@ function buildSubjectSheetSpec(subjectAttempts: ExportAttemptRow[]): {
       startedAt: formatIst(a.startedAt),
       endedAt: formatIst(a.submittedAt),
       duration: formatDuration(durationMs(a.startedAt, a.submittedAt)),
-      browser: firstNonEmpty(a.responses.map((r) => r.browser)),
-      device: firstNonEmpty(a.responses.map((r) => r.device)),
-      ipAddress: firstNonEmpty(a.responses.map((r) => r.ipAddress)),
       autoSubmitted: a.autoSubmitted ? 'Yes' : 'No',
       score: roundScore(a.score),
       maxScore: roundScore(a.maxScore),
@@ -897,6 +907,9 @@ function buildSubjectSheetSpec(subjectAttempts: ExportAttemptRow[]): {
       row[`q_${qid}_correct`] = correctById.get(qid) ?? '';
       row[`q_${qid}_time`] = r ? Math.round(r.timeSpentMs / 1000) : '';
     }
+    row.browser = firstNonEmpty(a.responses.map((r) => r.browser));
+    row.device = firstNonEmpty(a.responses.map((r) => r.device));
+    row.ipAddress = firstNonEmpty(a.responses.map((r) => r.ipAddress));
     return row;
   });
 
@@ -924,15 +937,12 @@ export async function streamExportWorkbook(
 
   const workbook = new ExcelJS.stream.xlsx.WorkbookWriter({ stream: res });
 
+  const frozenHeaderViews: Array<Partial<ExcelJS.WorksheetView>> = [{ state: 'frozen', ySplit: 1 }];
+
   if (!attempts.length) {
     const emptyName = sanitizeSheetName(`${names.assessmentName}_${names.gradeLabel}_reports`);
-    const ws = workbook.addWorksheet(emptyName);
-    ws.columns = FIXED_EXPORT_COLUMNS.map((c) => ({
-      header: c.header,
-      key: c.key,
-      width: c.width,
-    }));
-    ws.views = [{ state: 'frozen', ySplit: 1 }];
+    const ws = workbook.addWorksheet(emptyName, { views: frozenHeaderViews });
+    ws.columns = toWorksheetColumns([...FIXED_EXPORT_COLUMNS, ...TRAILING_EXPORT_COLUMNS]);
     await ws.commit();
     await workbook.commit();
     return;
@@ -951,13 +961,8 @@ export async function streamExportWorkbook(
   for (let idx = 0; idx < subjectEntries.length; idx++) {
     const subject = subjectEntries[idx]!;
     const { columns, rows } = buildSubjectSheetSpec(subject.attempts);
-    const ws = workbook.addWorksheet(sheetNames[idx]!);
-    ws.columns = columns.map((c) => ({
-      header: c.header,
-      key: c.key,
-      width: c.width,
-    }));
-    ws.views = [{ state: 'frozen', ySplit: 1 }];
+    const ws = workbook.addWorksheet(sheetNames[idx]!, { views: frozenHeaderViews });
+    ws.columns = toWorksheetColumns(columns);
     for (const row of rows) {
       ws.addRow(row).commit();
     }

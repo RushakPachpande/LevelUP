@@ -4,7 +4,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "npx tsx watch src/index.ts",
+    "dev": "tsx watch src/index.ts",
     "build": "tsc",
     "start": "node dist/index.js",
     "test": "node --import tsx --test src/lib/scoring/**/*.test.ts",
@@ -12,8 +12,8 @@
     "prisma:generate": "prisma generate",
     "prisma:migrate": "prisma migrate dev",
     "prisma:deploy": "prisma migrate deploy",
-    "prisma:seed": "npx tsx prisma/seed.ts",
-    "prisma:seed:production": "npx tsx prisma/seed-production.ts",
+    "prisma:seed": "tsx prisma/seed.ts",
+    "prisma:seed:production": "tsx prisma/seed-production.ts",
     "db:reset": "prisma migrate reset --force"
   },
   "engines": {

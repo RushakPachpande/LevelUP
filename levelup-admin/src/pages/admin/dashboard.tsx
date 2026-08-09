@@ -30,7 +30,7 @@ export function AdminDashboardPage() {
     { label: 'Assessments', value: data?.cards.assessments, icon: BookOpenCheck, to: '/admin/assessments' },
     { label: 'Active sessions', value: data?.cards.activeSessions, icon: Timer, to: '/admin/reports' },
     { label: 'Completion %', value: data?.cards.completionPct, icon: ClipboardList, to: '/admin/reports' },
-    { label: 'Avg score', value: data?.cards.averageScore, icon: BookOpenCheck, to: '/admin/reports' },
+    { label: 'Avg correct %', value: data?.cards.averageScore, icon: BookOpenCheck, to: '/admin/reports' },
   ];
 
   return (

@@ -478,7 +478,6 @@ attemptsRouter.post(
       if (existing) throw new AppError(400, 'Already answered');
 
       let { isCorrect, needsReview } = scoreObjective(question.type, question.correctAnswer, req.body.answer);
-      let aiScore: number | null = null;
       let aiFeedback: string | null = null;
 
       if (needsReview && (question.type === 'short_text' || question.type === 'long_text')) {
@@ -494,7 +493,6 @@ attemptsRouter.post(
         });
         isCorrect = graded.isCorrect;
         needsReview = graded.needsReview;
-        aiScore = graded.aiScore;
         aiFeedback = graded.aiFeedback;
       } else if (needsReview && env.OPENROUTER_API_KEY) {
         const content = question.content as { text?: string };
@@ -510,7 +508,6 @@ attemptsRouter.post(
           const graded = applyAiGradingResult(ai);
           isCorrect = graded.isCorrect;
           needsReview = graded.needsReview;
-          aiScore = graded.aiScore;
           aiFeedback = graded.aiFeedback;
         }
       }
@@ -522,7 +519,6 @@ attemptsRouter.post(
           answer: req.body.answer as object,
           isCorrect,
           needsReview,
-          aiScore,
           aiFeedback,
           timeSpentMs: req.body.timeSpentMs,
           browser: req.body.browser,

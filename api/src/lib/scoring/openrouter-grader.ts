@@ -16,9 +16,10 @@ function buildSystemPrompt(kind: 'short' | 'long'): string {
       : [
           'LONG ANSWER rules:',
           '- Evaluate factual correctness, completeness, relevance, and key concepts.',
-          '- Award partial credit (fractional score) when some but not all points are covered.',
+          '- Mark correct only when the answer covers the expected idea sufficiently.',
+          '- Mark incorrect when the answer is wrong, incomplete on the core idea, or off-topic.',
+          '- There is no partial credit — the answer is either correct or wrong.',
           '- Students may explain in their own words; do not require exact wording.',
-          '- Penalize major omissions and irrelevant content.',
         ].join(' ');
 
   return [
@@ -29,9 +30,9 @@ function buildSystemPrompt(kind: 'short' | 'long'): string {
     'Understand implied meaning when the student clearly expresses the same idea.',
     'Reject incorrect concepts and unrelated answers.',
     lengthRules,
-    'Score from 0 to 1 (1 = fully correct, 0 = wrong or off-topic).',
+    'Decide ONLY correct or wrong — never award partial credit.',
     'confidence is how sure you are of this judgment (0 to 1).',
-    'isCorrect should be true when the answer deserves a passing mark for this question.',
+    'isCorrect must be true when the answer is correct, false when wrong.',
     'Feedback must be short and meaningful (one sentence).',
     '',
     'Examples (question: "Why do plants need sunlight?", expected: "Photosynthesis"):',
@@ -52,7 +53,7 @@ function buildSystemPrompt(kind: 'short' | 'long'): string {
     '- "I do not know" / blank / off-topic → incorrect',
     '',
     'Reply ONLY with valid JSON (no markdown):',
-    '{"isCorrect":true|false,"score":0to1,"confidence":0to1,"feedback":"brief reason"}',
+    '{"isCorrect":true|false,"confidence":0to1,"feedback":"brief reason"}',
   ].join('\n');
 }
 
@@ -67,19 +68,16 @@ function parseAiResponse(content: string): AiGradeResult | null {
   try {
     const parsed = JSON.parse(match[0]) as {
       isCorrect?: unknown;
-      score?: unknown;
       confidence?: unknown;
       feedback?: unknown;
     };
     if (typeof parsed.isCorrect !== 'boolean') return null;
-    const score = clamp01(Number(parsed.score));
     const confidence = clamp01(Number(parsed.confidence));
-    if (Number.isNaN(Number(parsed.score)) || Number.isNaN(Number(parsed.confidence))) {
+    if (Number.isNaN(Number(parsed.confidence))) {
       return null;
     }
     return {
       isCorrect: parsed.isCorrect,
-      score,
       confidence,
       feedback: String(parsed.feedback ?? '').trim() || (parsed.isCorrect ? 'Correct.' : 'Incorrect.'),
     };
@@ -131,7 +129,7 @@ async function callOpenRouterOnce(params: OpenRouterGradeParams): Promise<{
 }
 
 /**
- * Grade a subjective answer via OpenRouter.
+ * Grade a subjective answer via OpenRouter (binary correct/wrong only).
  * Retries once on malformed JSON. Does not retry HTTP failures.
  */
 export async function gradeWithOpenRouter(params: OpenRouterGradeParams): Promise<AiGradeResult | null> {
@@ -176,11 +174,10 @@ export async function gradeWithOpenRouter(params: OpenRouterGradeParams): Promis
 /** @deprecated Prefer gradeWithOpenRouter; kept for barrel compatibility. */
 export async function scoreWithOpenRouter(
   params: OpenRouterGradeParams,
-): Promise<{ score: number; feedback: string; confidence?: number; isCorrect?: boolean } | null> {
+): Promise<{ confidence?: number; isCorrect?: boolean; feedback: string } | null> {
   const result = await gradeWithOpenRouter(params);
   if (!result) return null;
   return {
-    score: result.score,
     feedback: result.feedback,
     confidence: result.confidence,
     isCorrect: result.isCorrect,
