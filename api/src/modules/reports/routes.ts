@@ -9,9 +9,9 @@ import {
   getFilters,
   getStudentReport,
   listReports,
-  streamExportWorkbook,
   type ReportListType,
 } from './service.js';
+import { streamExportWorkbook } from './export.js';
 
 export const reportsRouter = Router();
 reportsRouter.use(requireAuth, requireAdmin);
@@ -172,6 +172,8 @@ reportsRouter.get('/export', async (req: AuthedRequest, res, next) => {
       throw new AppError(400, 'Only Excel export is supported');
     }
 
+    const includeDetail =
+      req.query.detail === '1' || req.query.detail === 'true';
     await streamExportWorkbook(
       schoolId,
       {
@@ -180,6 +182,7 @@ reportsRouter.get('/export', async (req: AuthedRequest, res, next) => {
         subjectId: req.query.subjectId ? String(req.query.subjectId) : undefined,
       },
       res,
+      includeDetail,
     );
   } catch (err) {
     if (res.headersSent) {

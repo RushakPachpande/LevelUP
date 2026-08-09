@@ -18,6 +18,7 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { Checkbox } from '@/components/ui/checkbox';
 import { Badge } from '@/components/ui/badge';
 import {
   Select,
@@ -45,11 +46,11 @@ import { cn } from '@/lib/utils';
 type ReportType = 'students' | 'grade' | 'assessment' | 'subject' | 'question';
 
 const TABS: { id: ReportType; label: string }[] = [
-  { id: 'students', label: 'Students' },
-  { id: 'grade', label: 'Grade' },
   { id: 'assessment', label: 'Assessment' },
+  { id: 'grade', label: 'Grade' },
   { id: 'subject', label: 'Subject' },
   { id: 'question', label: 'Question' },
+  { id: 'students', label: 'Students' },
 ];
 
 type Filters = {
@@ -127,7 +128,7 @@ function formatAnswer(answer: unknown): string {
 export function ReportsPage() {
   const { token } = useAuth();
   const qc = useQueryClient();
-  const [type, setType] = useState<ReportType>('students');
+  const [type, setType] = useState<ReportType>('assessment');
   const [gradeId, setGradeId] = useState('');
   const [assessmentId, setAssessmentId] = useState('');
   const [subjectId, setSubjectId] = useState('');
@@ -140,6 +141,7 @@ export function ReportsPage() {
   const [exportConfirmOpen, setExportConfirmOpen] = useState(false);
   const [exportGeneratingOpen, setExportGeneratingOpen] = useState(false);
   const [exporting, setExporting] = useState(false);
+  const [includeDetail, setIncludeDetail] = useState(false);
   const [pruneOpen, setPruneOpen] = useState(false);
   const [prunePassword, setPrunePassword] = useState('');
 
@@ -248,6 +250,7 @@ export function ReportsPage() {
       if (assessmentId) params.set('assessmentId', assessmentId);
       if (gradeId) params.set('gradeId', gradeId);
       if (subjectId) params.set('subjectId', subjectId);
+      if (includeDetail) params.set('detail', '1');
       const res = await fetch(`${API_URL}/api/reports/export?${params}`, {
         credentials: 'include',
         headers: { Authorization: `Bearer ${token}` },
@@ -285,17 +288,19 @@ export function ReportsPage() {
         description="Browse student, grade, assessment, subject, and question performance."
         actions={
           <>
-            <Button
-              variant="outline"
-              className="text-destructive hover:bg-destructive/10 hover:text-destructive"
-              onClick={() => {
-                setPrunePassword('');
-                setPruneOpen(true);
-              }}
-            >
-              <Trash2 className="h-4 w-4" />
-              Prune reports
-            </Button>
+            {!import.meta.env.PROD && (
+              <Button
+                variant="outline"
+                className="text-destructive hover:bg-destructive/10 hover:text-destructive"
+                onClick={() => {
+                  setPrunePassword('');
+                  setPruneOpen(true);
+                }}
+              >
+                <Trash2 className="h-4 w-4" />
+                Prune reports
+              </Button>
+            )}
             <Button variant="outline" onClick={() => setExportConfirmOpen(true)}>
               <Download className="h-4 w-4" />
               Export Excel
@@ -313,7 +318,8 @@ export function ReportsPage() {
         description={
           <>
             <span>
-              Download an Excel file for the current report filters (one sheet per subject).
+              Download an Excel file for the current report filters (one Summary sheet per subject
+              + a Question Key sheet).
             </span>
             {!assessmentId ? (
               <span className="mt-2 block text-amber-700 dark:text-amber-400">
@@ -322,6 +328,16 @@ export function ReportsPage() {
               </span>
             ) : null}
           </>
+        }
+        body={
+          <label className="flex cursor-pointer items-center gap-2 text-sm">
+            <Checkbox
+              checked={includeDetail}
+              onCheckedChange={(v) => setIncludeDetail(v === true)}
+              disabled={exporting}
+            />
+            Include per-question detail sheet (one row per student × question)
+          </label>
         }
         confirmLabel="Export"
         loading={exporting}
@@ -347,56 +363,62 @@ export function ReportsPage() {
         </AlertDialogContent>
       </AlertDialog>
 
-      <AlertDialog
-        open={pruneOpen}
-        onOpenChange={(open) => {
-          if (pruneMut.isPending) return;
-          setPruneOpen(open);
-          if (!open) setPrunePassword('');
-        }}
-      >
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Prune all attempt data?</AlertDialogTitle>
-            <AlertDialogDescription>
-              This permanently deletes every student attempt and response for this
-              school, and resets student assessment status. Questions, assessments, and students stay.
-              Enter your admin password to continue.
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <div className="space-y-2 py-1">
-            <Label htmlFor="prune-password">Admin password</Label>
-            <Input
-              id="prune-password"
-              type="password"
-              autoComplete="current-password"
-              value={prunePassword}
-              disabled={pruneMut.isPending}
-              onChange={(e) => setPrunePassword(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' && prunePassword.trim() && !pruneMut.isPending) {
+      {!import.meta.env.PROD && (
+        <AlertDialog
+          open={pruneOpen}
+          onOpenChange={(open) => {
+            if (pruneMut.isPending) return;
+            setPruneOpen(open);
+            if (!open) setPrunePassword('');
+          }}
+        >
+          <AlertDialogContent>
+            <AlertDialogHeader>
+              <AlertDialogTitle>Prune all attempt data?</AlertDialogTitle>
+              <AlertDialogDescription>
+                This permanently deletes every student attempt and response for this
+                school, and resets student assessment status. Questions, assessments, and students stay.
+                Enter your admin password to continue.
+              </AlertDialogDescription>
+            </AlertDialogHeader>
+            <div className="space-y-2 py-1">
+              <Label htmlFor="prune-password">Admin password</Label>
+              <Input
+                id="prune-password"
+                type="password"
+                name="prune-confirm-x"
+                autoComplete="new-password"
+                autoCorrect="off"
+                autoCapitalize="off"
+                spellCheck={false}
+                value={prunePassword}
+                disabled={pruneMut.isPending}
+                onChange={(e) => setPrunePassword(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && prunePassword.trim() && !pruneMut.isPending) {
+                    e.preventDefault();
+                    pruneMut.mutate(prunePassword);
+                  }
+                }}
+              />
+            </div>
+            <AlertDialogFooter>
+              <AlertDialogCancel disabled={pruneMut.isPending}>Cancel</AlertDialogCancel>
+              <AlertDialogAction
+                variant="destructive"
+                disabled={!prunePassword.trim() || pruneMut.isPending}
+                onClick={(e) => {
                   e.preventDefault();
                   pruneMut.mutate(prunePassword);
-                }
-              }}
-            />
-          </div>
-          <AlertDialogFooter>
-            <AlertDialogCancel disabled={pruneMut.isPending}>Cancel</AlertDialogCancel>
-            <AlertDialogAction
-              variant="destructive"
-              disabled={!prunePassword.trim() || pruneMut.isPending}
-              onClick={(e) => {
-                e.preventDefault();
-                pruneMut.mutate(prunePassword);
-              }}
-            >
-              {pruneMut.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
-              Prune all attempts
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+                }}
+              >
+                {pruneMut.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
+                Prune all attempts
+              </AlertDialogAction>
+            </AlertDialogFooter>
+          </AlertDialogContent>
+        </AlertDialog>
+      )}
 
       <Card>
         <CardContent className="space-y-4 pt-5">
