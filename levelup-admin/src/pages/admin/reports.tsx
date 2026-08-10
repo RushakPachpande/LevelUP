@@ -285,17 +285,19 @@ export function ReportsPage() {
         description="Browse student, grade, assessment, subject, and question performance."
         actions={
           <>
-            <Button
-              variant="outline"
-              className="text-destructive hover:bg-destructive/10 hover:text-destructive"
-              onClick={() => {
-                setPrunePassword('');
-                setPruneOpen(true);
-              }}
-            >
-              <Trash2 className="h-4 w-4" />
-              Prune reports
-            </Button>
+            {!import.meta.env.PROD && (
+              <Button
+                variant="outline"
+                className="text-destructive hover:bg-destructive/10 hover:text-destructive"
+                onClick={() => {
+                  setPrunePassword('');
+                  setPruneOpen(true);
+                }}
+              >
+                <Trash2 className="h-4 w-4" />
+                Prune reports
+              </Button>
+            )}
             <Button variant="outline" onClick={() => setExportConfirmOpen(true)}>
               <Download className="h-4 w-4" />
               Export Excel
@@ -347,56 +349,62 @@ export function ReportsPage() {
         </AlertDialogContent>
       </AlertDialog>
 
-      <AlertDialog
-        open={pruneOpen}
-        onOpenChange={(open) => {
-          if (pruneMut.isPending) return;
-          setPruneOpen(open);
-          if (!open) setPrunePassword('');
-        }}
-      >
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Prune all attempt data?</AlertDialogTitle>
-            <AlertDialogDescription>
-              This permanently deletes every student attempt and response for this
-              school, and resets student assessment status. Questions, assessments, and students stay.
-              Enter your admin password to continue.
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <div className="space-y-2 py-1">
-            <Label htmlFor="prune-password">Admin password</Label>
-            <Input
-              id="prune-password"
-              type="password"
-              autoComplete="current-password"
-              value={prunePassword}
-              disabled={pruneMut.isPending}
-              onChange={(e) => setPrunePassword(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' && prunePassword.trim() && !pruneMut.isPending) {
+      {!import.meta.env.PROD && (
+        <AlertDialog
+          open={pruneOpen}
+          onOpenChange={(open) => {
+            if (pruneMut.isPending) return;
+            setPruneOpen(open);
+            if (!open) setPrunePassword('');
+          }}
+        >
+          <AlertDialogContent>
+            <AlertDialogHeader>
+              <AlertDialogTitle>Prune all attempt data?</AlertDialogTitle>
+              <AlertDialogDescription>
+                This permanently deletes every student attempt and response for this
+                school, and resets student assessment status. Questions, assessments, and students stay.
+                Enter your admin password to continue.
+              </AlertDialogDescription>
+            </AlertDialogHeader>
+            <div className="space-y-2 py-1">
+              <Label htmlFor="prune-password">Admin password</Label>
+              <Input
+                id="prune-password"
+                type="password"
+                name="prune-confirm-x"
+                autoComplete="new-password"
+                autoCorrect="off"
+                autoCapitalize="off"
+                spellCheck={false}
+                value={prunePassword}
+                disabled={pruneMut.isPending}
+                onChange={(e) => setPrunePassword(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && prunePassword.trim() && !pruneMut.isPending) {
+                    e.preventDefault();
+                    pruneMut.mutate(prunePassword);
+                  }
+                }}
+              />
+            </div>
+            <AlertDialogFooter>
+              <AlertDialogCancel disabled={pruneMut.isPending}>Cancel</AlertDialogCancel>
+              <AlertDialogAction
+                variant="destructive"
+                disabled={!prunePassword.trim() || pruneMut.isPending}
+                onClick={(e) => {
                   e.preventDefault();
                   pruneMut.mutate(prunePassword);
-                }
-              }}
-            />
-          </div>
-          <AlertDialogFooter>
-            <AlertDialogCancel disabled={pruneMut.isPending}>Cancel</AlertDialogCancel>
-            <AlertDialogAction
-              variant="destructive"
-              disabled={!prunePassword.trim() || pruneMut.isPending}
-              onClick={(e) => {
-                e.preventDefault();
-                pruneMut.mutate(prunePassword);
-              }}
-            >
-              {pruneMut.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
-              Prune all attempts
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+                }}
+              >
+                {pruneMut.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
+                Prune all attempts
+              </AlertDialogAction>
+            </AlertDialogFooter>
+          </AlertDialogContent>
+        </AlertDialog>
+      )}
 
       <Card>
         <CardContent className="space-y-4 pt-5">
