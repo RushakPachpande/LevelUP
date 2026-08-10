@@ -37,16 +37,30 @@ import { ThemeToggle } from '@/components/theme-toggle';
 import { ConfirmDialog } from '@/components/confirm-dialog';
 import { UPLOAD_LIMITS, assertFileSize, formatMb } from '@/lib/upload-limits';
 
-const links = [
-  { to: '/admin', label: 'Dashboard', icon: LayoutDashboard, end: true },
-  { to: '/admin/students', label: 'Students', icon: Users },
-  { to: '/admin/assessments', label: 'Assessments', icon: BookOpenCheck },
-  { to: '/admin/users', label: 'Users', icon: Shield },
-  { to: '/admin/reports', label: 'Reports', icon: ClipboardList },
-  { to: '/admin/settings', label: 'Settings', icon: Settings },
+const allLinks = [
+  { to: '/admin', label: 'Dashboard', icon: LayoutDashboard, end: true, roles: ['admin', 'master'] as const },
+  { to: '/admin/students', label: 'Students', icon: Users, roles: ['admin'] as const },
+  { to: '/admin/assessments', label: 'Assessments', icon: BookOpenCheck, roles: ['admin', 'master'] as const },
+  { to: '/admin/users', label: 'Users', icon: Shield, roles: ['admin'] as const },
+  { to: '/admin/reports', label: 'Reports', icon: ClipboardList, roles: ['admin', 'master'] as const },
+  { to: '/admin/settings', label: 'Settings', icon: Settings, roles: ['admin'] as const },
 ];
 
-function NavLinks({ onNavigate }: { onNavigate?: () => void }) {
+const ADMIN_ONLY_PREFIXES = ['/admin/students', '/admin/users', '/admin/settings'];
+
+function roleLabel(role: string) {
+  if (role === 'master') return 'Master';
+  if (role === 'admin') return 'Admin';
+  return role;
+}
+
+function NavLinks({
+  links,
+  onNavigate,
+}: {
+  links: typeof allLinks;
+  onNavigate?: () => void;
+}) {
   const loc = useLocation();
   return (
     <nav className="flex flex-col gap-1">
@@ -92,7 +106,11 @@ export function AdminLayout() {
   const [avatarBusy, setAvatarBusy] = useState(false);
   const avatarInputRef = useRef<HTMLInputElement>(null);
   const loc = useLocation();
+  const links = allLinks.filter((l) => user && (l.roles as readonly string[]).includes(user.role));
   const current = links.find((l) => (l.end ? loc.pathname === l.to : loc.pathname.startsWith(l.to)));
+  const adminOnlyPath = ADMIN_ONLY_PREFIXES.some(
+    (p) => loc.pathname === p || loc.pathname.startsWith(`${p}/`),
+  );
 
   if (!ready) {
     return (
@@ -100,6 +118,10 @@ export function AdminLayout() {
     );
   }
   if (!user || user.role === 'student') return <Navigate to="/admin/login" replace />;
+  if (user.role !== 'admin' && user.role !== 'master') return <Navigate to="/admin/login" replace />;
+  if (user.role === 'master' && adminOnlyPath) {
+    return <Navigate to="/admin" replace />;
+  }
 
   async function confirmLogout() {
     setLoggingOut(true);
@@ -181,7 +203,7 @@ export function AdminLayout() {
         </div>
         <Separator />
         <div className="flex-1 px-3 py-4">
-          <NavLinks />
+          <NavLinks links={links} />
         </div>
       </aside>
 
@@ -195,7 +217,7 @@ export function AdminLayout() {
             <div className="min-w-0 border-l border-border pl-3 md:border-l-0 md:pl-0">
               <p className="truncate text-sm font-medium leading-tight">{current?.label ?? 'Admin'}</p>
               <p className="mt-0.5 hidden truncate text-xs text-muted-foreground sm:block">
-                Manage assessments and students
+                {user.role === 'master' ? 'Manage assessments and reports' : 'Manage assessments and students'}
               </p>
             </div>
           </div>
@@ -211,7 +233,7 @@ export function AdminLayout() {
                   <Avatar name={user.name} src={user.avatarUrl} size="sm" />
                   <span className="hidden sm:block">
                     <span className="block text-xs font-medium leading-tight">{user.name}</span>
-                    <span className="block text-[11px] text-muted-foreground">Admin</span>
+                    <span className="block text-[11px] text-muted-foreground">{roleLabel(user.role)}</span>
                   </span>
                 </button>
               </DropdownMenuTrigger>
@@ -269,7 +291,7 @@ export function AdminLayout() {
           <SheetHeader>
             <SheetTitle className="sr-only">Zapienz LevelUP Admin</SheetTitle>
             <div className="space-y-3">
-              <BrandLogo size="chrome" className="max-w-[220px]" />
+              <BrandLogo size="chrome" className="max-w-55" />
               <div className="min-w-0 border-t border-border pt-3">
                 <p className="font-display text-base font-semibold leading-tight">Admin Panel</p>
                 <p className="mt-1 truncate text-xs text-muted-foreground">{user.email}</p>
@@ -277,7 +299,7 @@ export function AdminLayout() {
             </div>
           </SheetHeader>
           <SheetBody>
-            <NavLinks onNavigate={() => setMobileOpen(false)} />
+            <NavLinks links={links} onNavigate={() => setMobileOpen(false)} />
             <Button
               variant="destructive"
               className="mt-6 w-full"

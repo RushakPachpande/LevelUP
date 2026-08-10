@@ -15,7 +15,7 @@ import { clearQueryCache } from './query-client';
 type AuthUser = {
   id: string;
   name: string;
-  role: string;
+  role: 'admin' | 'master' | string;
   email?: string;
   totpEnabled?: boolean;
   schoolId?: string | null;

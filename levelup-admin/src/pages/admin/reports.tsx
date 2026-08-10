@@ -125,7 +125,7 @@ function formatAnswer(answer: unknown): string {
 }
 
 export function ReportsPage() {
-  const { token } = useAuth();
+  const { token, user } = useAuth();
   const qc = useQueryClient();
   const [type, setType] = useState<ReportType>('assessment');
   const [gradeId, setGradeId] = useState('');
@@ -142,6 +142,7 @@ export function ReportsPage() {
   const [exporting, setExporting] = useState(false);
   const [pruneOpen, setPruneOpen] = useState(false);
   const [prunePassword, setPrunePassword] = useState('');
+  const canPrune = user?.role === 'admin' && !import.meta.env.PROD;
 
   useEffect(() => {
     setPage(1);
@@ -285,7 +286,7 @@ export function ReportsPage() {
         description="Browse student, grade, assessment, subject, and question performance."
         actions={
           <>
-            {!import.meta.env.PROD && (
+            {canPrune && (
               <Button
                 variant="outline"
                 className="text-destructive hover:bg-destructive/10 hover:text-destructive"
@@ -349,7 +350,7 @@ export function ReportsPage() {
         </AlertDialogContent>
       </AlertDialog>
 
-      {!import.meta.env.PROD && (
+      {canPrune && (
         <AlertDialog
           open={pruneOpen}
           onOpenChange={(open) => {

@@ -4,10 +4,10 @@ import bcrypt from 'bcryptjs';
 import { authenticator } from 'otplib';
 import QRCode from 'qrcode';
 import { prisma } from '../../lib/prisma.js';
-import { signToken } from '../../lib/jwt.js';
+import { signToken, type JwtRole } from '../../lib/jwt.js';
 import { AppError } from '../../lib/errors.js';
 import { validateBody } from '../../middleware/validate.js';
-import { AuthedRequest, requireAuth, requireAdmin } from '../../middleware/auth.js';
+import { AuthedRequest, requireAuth, requireStaff } from '../../middleware/auth.js';
 import { createNotification } from '../../lib/notifications.js';
 import { getDefaultSchoolId } from '../../lib/default-school.js';
 import {
@@ -206,9 +206,10 @@ authRouter.post('/admin/login', validateBody(adminLoginSchema), async (req, res,
       userAgent: ua,
     });
 
+    const role = updated.role as JwtRole;
     const token = signToken({
       sub: updated.id,
-      role: 'admin',
+      role,
       schoolId: updated.schoolId ?? schoolId,
       sid: session.id,
       sessionVersion: updated.sessionVersion,
@@ -232,7 +233,7 @@ authRouter.post('/admin/login', validateBody(adminLoginSchema), async (req, res,
         id: updated.id,
         email: updated.email,
         name: updated.name,
-        role: 'admin',
+        role,
         schoolId: updated.schoolId ?? schoolId,
         avatarUrl: updated.avatarUrl,
         totpEnabled: updated.totpEnabled,
@@ -295,9 +296,10 @@ authRouter.post('/refresh', validateBody(refreshSchema), async (req, res, next) 
         throw new AppError(401, 'Unauthorized');
       }
       const schoolId = user.schoolId ?? (await getDefaultSchoolId());
+      const role = user.role as JwtRole;
       const token = signToken({
         sub: user.id,
-        role: 'admin',
+        role,
         schoolId,
         sid: session.id,
         sessionVersion: user.sessionVersion,
@@ -309,7 +311,7 @@ authRouter.post('/refresh', validateBody(refreshSchema), async (req, res, next) 
           id: user.id,
           email: user.email,
           name: user.name,
-          role: 'admin',
+          role,
           schoolId,
           avatarUrl: user.avatarUrl,
           totpEnabled: user.totpEnabled,
@@ -407,7 +409,7 @@ authRouter.get('/me', requireAuth, async (req: AuthedRequest, res, next) => {
         id: user.id,
         email: user.email,
         name: user.name,
-        role: 'admin',
+        role: user.role as JwtRole,
         schoolId: user.schoolId,
         avatarUrl: user.avatarUrl,
         totpEnabled: user.totpEnabled,
@@ -418,7 +420,7 @@ authRouter.get('/me', requireAuth, async (req: AuthedRequest, res, next) => {
   }
 });
 
-authRouter.get('/sessions', requireAuth, requireAdmin, async (req: AuthedRequest, res, next) => {
+authRouter.get('/sessions', requireAuth, requireStaff, async (req: AuthedRequest, res, next) => {
   try {
     const currentRow = await prisma.authSession.findUnique({ where: { id: req.auth!.sid } });
     const currentFamilyId = currentRow?.familyId;
@@ -450,7 +452,7 @@ authRouter.get('/sessions', requireAuth, requireAdmin, async (req: AuthedRequest
     res.json({
       sessions: sessions.map(({ familyId, revokedAt, replacedById, expiresAt, ...s }) => ({
         ...s,
-        role: 'admin' as const,
+        role: req.auth!.role,
         browser: s.browser ?? parseBrowser(s.userAgent),
         os: s.os ?? parseOs(s.userAgent),
         loginTime: s.createdAt,
@@ -469,7 +471,7 @@ authRouter.get('/sessions', requireAuth, requireAdmin, async (req: AuthedRequest
   }
 });
 
-authRouter.delete('/sessions/:id', requireAuth, requireAdmin, async (req: AuthedRequest, res, next) => {
+authRouter.delete('/sessions/:id', requireAuth, requireStaff, async (req: AuthedRequest, res, next) => {
   try {
     const session = await prisma.authSession.findFirst({
       where: { id: req.params.id, userId: req.auth!.sub },
@@ -485,7 +487,7 @@ authRouter.delete('/sessions/:id', requireAuth, requireAdmin, async (req: Authed
   }
 });
 
-authRouter.delete('/sessions', requireAuth, requireAdmin, async (req: AuthedRequest, res, next) => {
+authRouter.delete('/sessions', requireAuth, requireStaff, async (req: AuthedRequest, res, next) => {
   try {
     await prisma.authSession.updateMany({
       where: {
@@ -501,7 +503,7 @@ authRouter.delete('/sessions', requireAuth, requireAdmin, async (req: AuthedRequ
   }
 });
 
-authRouter.get('/trusted-devices', requireAuth, requireAdmin, async (req: AuthedRequest, res, next) => {
+authRouter.get('/trusted-devices', requireAuth, requireStaff, async (req: AuthedRequest, res, next) => {
   try {
     const devices = await prisma.trustedDevice.findMany({
       where: {
@@ -537,7 +539,7 @@ authRouter.get('/trusted-devices', requireAuth, requireAdmin, async (req: Authed
 authRouter.delete(
   '/trusted-devices/:id',
   requireAuth,
-  requireAdmin,
+  requireStaff,
   async (req: AuthedRequest, res, next) => {
     try {
       const device = await prisma.trustedDevice.findFirst({
@@ -562,7 +564,7 @@ authRouter.delete(
   },
 );
 
-authRouter.delete('/trusted-devices', requireAuth, requireAdmin, async (req: AuthedRequest, res, next) => {
+authRouter.delete('/trusted-devices', requireAuth, requireStaff, async (req: AuthedRequest, res, next) => {
   try {
     await prisma.trustedDevice.updateMany({
       where: { userId: req.auth!.sub, revokedAt: null },
@@ -584,7 +586,7 @@ const totpSetupSchema = z.object({
 authRouter.post(
   '/admin/totp/setup',
   requireAuth,
-  requireAdmin,
+  requireStaff,
   validateBody(totpSetupSchema),
   async (req: AuthedRequest, res, next) => {
     try {
@@ -626,7 +628,7 @@ authRouter.post(
   },
 );
 
-authRouter.post('/admin/totp/setup/cancel', requireAuth, requireAdmin, async (req: AuthedRequest, res, next) => {
+authRouter.post('/admin/totp/setup/cancel', requireAuth, requireStaff, async (req: AuthedRequest, res, next) => {
   try {
     await prisma.user.update({
       where: { id: req.auth!.sub },
@@ -641,7 +643,7 @@ authRouter.post('/admin/totp/setup/cancel', requireAuth, requireAdmin, async (re
 authRouter.post(
   '/admin/totp/enable',
   requireAuth,
-  requireAdmin,
+  requireStaff,
   validateBody(z.object({ code: z.string().min(6).max(8) })),
   async (req: AuthedRequest, res, next) => {
     try {
@@ -681,7 +683,7 @@ authRouter.post(
 authRouter.post(
   '/admin/totp/disable',
   requireAuth,
-  requireAdmin,
+  requireStaff,
   validateBody(z.object({ code: z.string().min(6).max(8), password: z.string() })),
   async (req: AuthedRequest, res, next) => {
     try {

@@ -3,12 +3,12 @@ import { z } from 'zod';
 import { prisma } from '../../lib/prisma.js';
 import { AppError } from '../../lib/errors.js';
 import { validateBody } from '../../middleware/validate.js';
-import { AuthedRequest, requireAuth, requireAdmin } from '../../middleware/auth.js';
+import { AuthedRequest, requireAuth, requireAdmin, requireStaff } from '../../middleware/auth.js';
 
 export const settingsRouter = Router();
-settingsRouter.use(requireAuth, requireAdmin);
+settingsRouter.use(requireAuth);
 
-settingsRouter.get('/grades', async (req: AuthedRequest, res, next) => {
+settingsRouter.get('/grades', requireStaff, async (req: AuthedRequest, res, next) => {
   try {
     const grades = await prisma.grade.findMany({
       where: { schoolId: req.auth!.schoolId! },
@@ -22,6 +22,7 @@ settingsRouter.get('/grades', async (req: AuthedRequest, res, next) => {
 
 settingsRouter.post(
   '/grades',
+  requireAdmin,
   validateBody(
     z.object({
       label: z.string().min(1),
@@ -53,6 +54,7 @@ settingsRouter.post(
 
 settingsRouter.patch(
   '/grades/:id',
+  requireAdmin,
   validateBody(
     z.object({
       label: z.string().optional(),
@@ -79,7 +81,7 @@ settingsRouter.patch(
   },
 );
 
-settingsRouter.get('/subjects', async (req: AuthedRequest, res, next) => {
+settingsRouter.get('/subjects', requireStaff, async (req: AuthedRequest, res, next) => {
   try {
     const subjects = await prisma.subject.findMany({
       where: { schoolId: req.auth!.schoolId! },
@@ -93,6 +95,7 @@ settingsRouter.get('/subjects', async (req: AuthedRequest, res, next) => {
 
 settingsRouter.post(
   '/subjects',
+  requireAdmin,
   validateBody(
     z.object({
       code: z.string().min(1),
@@ -124,6 +127,7 @@ settingsRouter.post(
 
 settingsRouter.patch(
   '/subjects/:id',
+  requireAdmin,
   validateBody(
     z.object({
       name: z.string().optional(),

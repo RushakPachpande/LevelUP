@@ -43,9 +43,14 @@ export function UsersPage() {
   const { token, user: me, updateUser } = useAuth();
   const qc = useQueryClient();
   const [createOpen, setCreateOpen] = useState(false);
-  const [form, setForm] = useState({ name: '', email: '', password: '' });
+  const [form, setForm] = useState({ name: '', email: '', password: '', role: 'admin' as 'admin' | 'master' });
   const [editTarget, setEditTarget] = useState<AdminUser | null>(null);
-  const [editForm, setEditForm] = useState({ name: '', email: '', isActive: true });
+  const [editForm, setEditForm] = useState({
+    name: '',
+    email: '',
+    isActive: true,
+    role: 'admin' as 'admin' | 'master',
+  });
   const [resetTarget, setResetTarget] = useState<AdminUser | null>(null);
   const [newPassword, setNewPassword] = useState('');
   const [deactivateTarget, setDeactivateTarget] = useState<AdminUser | null>(null);
@@ -64,10 +69,10 @@ export function UsersPage() {
         body: JSON.stringify(form),
       }),
     onSuccess: () => {
-      toast.success('Admin created');
+      toast.success('User created');
       qc.invalidateQueries({ queryKey: ['admin-users'] });
       setCreateOpen(false);
-      setForm({ name: '', email: '', password: '' });
+      setForm({ name: '', email: '', password: '', role: 'admin' });
     },
     onError: (e: Error) => toast.error(e.message || 'Create failed'),
   });
@@ -81,13 +86,14 @@ export function UsersPage() {
           name: editForm.name.trim(),
           email: editForm.email.trim(),
           isActive: editForm.isActive,
+          role: editForm.role,
         }),
       }),
     onSuccess: (data) => {
       toast.success('User updated');
       qc.invalidateQueries({ queryKey: ['admin-users'] });
       if (data.user.id === me?.id) {
-        updateUser({ name: data.user.name, email: data.user.email });
+        updateUser({ name: data.user.name, email: data.user.email, role: data.user.role });
       }
       setEditTarget(null);
     },
@@ -126,7 +132,12 @@ export function UsersPage() {
 
   function openEdit(u: AdminUser) {
     setEditTarget(u);
-    setEditForm({ name: u.name, email: u.email, isActive: u.isActive });
+    setEditForm({
+      name: u.name,
+      email: u.email,
+      isActive: u.isActive,
+      role: u.role === 'master' ? 'master' : 'admin',
+    });
   }
 
   const columns = useMemo<Column<AdminUser>[]>(
@@ -147,7 +158,7 @@ export function UsersPage() {
       {
         key: 'role',
         header: 'Role',
-        cell: () => <Badge>Admin</Badge>,
+        cell: (u) => <Badge>{u.role === 'master' ? 'Master' : 'Admin'}</Badge>,
       },
       {
         key: 'status',
@@ -212,11 +223,11 @@ export function UsersPage() {
     <div>
       <PageHeader
         title="Users"
-        description="Create admin accounts and reset passwords. Passwords are stored hashed."
+        description="Create admin and master accounts and reset passwords. Passwords are stored hashed."
         actions={
           <Button onClick={() => setCreateOpen(true)}>
             <Plus className="h-4 w-4" />
-            Add admin
+            Add user
           </Button>
         }
       />
@@ -231,8 +242,8 @@ export function UsersPage() {
           columns={columns}
           rows={users.data?.users ?? []}
           loading={users.isPending}
-          emptyTitle="No admins yet"
-          emptyDescription="Create another admin account to share access."
+          emptyTitle="No users yet"
+          emptyDescription="Create another account to share access."
         />
       )}
 
@@ -244,9 +255,9 @@ export function UsersPage() {
       >
         <DialogContent className="max-w-md">
           <DialogHeader>
-            <DialogTitle>Edit admin</DialogTitle>
+            <DialogTitle>Edit user</DialogTitle>
             <DialogDescription>
-              Update profile details for {editTarget?.name ?? 'this admin'}. Password changes use Reset password.
+              Update profile details for {editTarget?.name ?? 'this user'}. Password changes use Reset password.
             </DialogDescription>
           </DialogHeader>
           <form className="space-y-4" onSubmit={onEdit}>
@@ -275,6 +286,28 @@ export function UsersPage() {
                 value={editForm.email}
                 onChange={(e) => setEditForm({ ...editForm, email: e.target.value })}
               />
+            </div>
+            <div className="space-y-2">
+              <Label htmlFor="edit-role">Role</Label>
+              <Select
+                value={editForm.role}
+                onValueChange={(v) =>
+                  setEditForm({ ...editForm, role: v === 'master' ? 'master' : 'admin' })
+                }
+              >
+                <SelectTrigger id="edit-role">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectGroup>
+                    <SelectItem value="admin">Admin</SelectItem>
+                    <SelectItem value="master">Master</SelectItem>
+                  </SelectGroup>
+                </SelectContent>
+              </Select>
+              <p className="text-xs text-muted-foreground">
+                Master can manage assessments and reports only.
+              </p>
             </div>
             <div className="space-y-2">
               <Label htmlFor="edit-status">Status</Label>
@@ -313,7 +346,7 @@ export function UsersPage() {
       <Sheet open={createOpen} onOpenChange={setCreateOpen}>
         <SheetContent>
           <SheetHeader>
-            <SheetTitle>Add admin</SheetTitle>
+            <SheetTitle>Add user</SheetTitle>
           </SheetHeader>
           <form className="flex min-h-0 flex-1 flex-col" onSubmit={onCreate}>
             <SheetBody className="space-y-4">
@@ -333,6 +366,28 @@ export function UsersPage() {
                   value={form.email}
                   onChange={(e) => setForm({ ...form, email: e.target.value })}
                 />
+              </div>
+              <div className="space-y-2">
+                <Label>Role</Label>
+                <Select
+                  value={form.role}
+                  onValueChange={(v) =>
+                    setForm({ ...form, role: v === 'master' ? 'master' : 'admin' })
+                  }
+                >
+                  <SelectTrigger>
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectGroup>
+                      <SelectItem value="admin">Admin</SelectItem>
+                      <SelectItem value="master">Master</SelectItem>
+                    </SelectGroup>
+                  </SelectContent>
+                </Select>
+                <p className="text-xs text-muted-foreground">
+                  Master can manage assessments and reports only.
+                </p>
               </div>
               <div className="space-y-2">
                 <Label>Password</Label>
@@ -413,7 +468,7 @@ export function UsersPage() {
       <ConfirmDialog
         open={!!deactivateTarget}
         onOpenChange={(v) => !v && setDeactivateTarget(null)}
-        title="Deactivate admin?"
+        title="Deactivate user?"
         description={`“${deactivateTarget?.name ?? ''}” will no longer be able to sign in.`}
         confirmLabel="Deactivate"
         variant="destructive"

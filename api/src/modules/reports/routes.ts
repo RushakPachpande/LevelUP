@@ -4,7 +4,7 @@ import bcrypt from 'bcryptjs';
 import { prisma } from '../../lib/prisma.js';
 import { AppError } from '../../lib/errors.js';
 import { validateBody } from '../../middleware/validate.js';
-import { AuthedRequest, requireAuth, requireAdmin } from '../../middleware/auth.js';
+import { AuthedRequest, requireAuth, requireAdmin, requireStaff } from '../../middleware/auth.js';
 import {
   getFilters,
   getStudentReport,
@@ -14,7 +14,7 @@ import {
 } from './service.js';
 
 export const reportsRouter = Router();
-reportsRouter.use(requireAuth, requireAdmin);
+reportsRouter.use(requireAuth, requireStaff);
 
 /**
  * TEMPORARY (testing only): wipe all attempt/report data for this school so
@@ -24,6 +24,7 @@ reportsRouter.use(requireAuth, requireAdmin);
  */
 reportsRouter.post(
   '/prune',
+  requireAdmin,
   validateBody(
     z.object({
       password: z.string().min(1, 'Password is required'),

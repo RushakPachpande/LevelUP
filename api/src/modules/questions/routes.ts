@@ -8,7 +8,7 @@ import { QuestionType, QuestionStatus } from '@prisma/client';
 import { prisma } from '../../lib/prisma.js';
 import { AppError } from '../../lib/errors.js';
 import { validateBody } from '../../middleware/validate.js';
-import { AuthedRequest, requireAuth, requireAdmin } from '../../middleware/auth.js';
+import { AuthedRequest, requireAuth, requireStaff } from '../../middleware/auth.js';
 import { assessmentSlug, storage, subjectCodeSegment } from '../../lib/storage.js';
 import { UPLOAD_LIMITS } from '../../lib/upload-limits.js';
 
@@ -426,7 +426,7 @@ questionsRouter.get('/samples/xlsx', async (_req, res, next) => {
   }
 });
 
-questionsRouter.use(requireAuth, requireAdmin);
+questionsRouter.use(requireAuth, requireStaff);
 
 questionsRouter.get('/', async (req: AuthedRequest, res, next) => {
   try {

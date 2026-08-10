@@ -619,6 +619,15 @@ async function main() {
       schoolId: school.id,
     },
   });
+  await prisma.user.create({
+    data: {
+      email: 'master@levelup.local',
+      passwordHash,
+      name: 'Demo Master',
+      role: 'master',
+      schoolId: school.id,
+    },
+  });
 
   const studentNamesByGrade: Record<number, string[]> = {
     5: ['Asha Verma', 'Rohan Patel', 'Meera Singh'],
@@ -712,6 +721,7 @@ async function main() {
   console.log({
     school: school.code,
     admin: 'admin@levelup.local / Admin@123',
+    master: 'master@levelup.local / Admin@123',
     students: students.map((s) => s.registrationId),
     questions: totalQuestions,
     byGrade,

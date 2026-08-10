@@ -4,11 +4,11 @@ import { AssessmentStatus } from '@prisma/client';
 import { prisma } from '../../lib/prisma.js';
 import { AppError } from '../../lib/errors.js';
 import { validateBody } from '../../middleware/validate.js';
-import { AuthedRequest, requireAuth, requireAdmin } from '../../middleware/auth.js';
+import { AuthedRequest, requireAuth, requireStaff } from '../../middleware/auth.js';
 import { createNotification } from '../../lib/notifications.js';
 
 export const assessmentsRouter = Router();
-assessmentsRouter.use(requireAuth, requireAdmin);
+assessmentsRouter.use(requireAuth, requireStaff);
 
 const assessmentSchema = z.object({
   name: z.string().min(1),
