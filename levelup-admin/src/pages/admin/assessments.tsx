@@ -5,6 +5,7 @@ import {
   ChevronDown,
   ChevronUp,
   Eye,
+  FilterX,
   GripVertical,
   Loader2,
   Pencil,
@@ -99,7 +100,7 @@ export function AssessmentsPage() {
   } | null>(null);
 
   const [q, setQ] = useState('');
-  const debouncedQ = useDebounce(q, 300);
+  const debouncedQ = useDebounce(q, 1000);
   const [statusFilter, setStatusFilter] = useState<string>('all');
   const [gradeFilter, setGradeFilter] = useState<string>('all');
   const [page, setPage] = useState(1);
@@ -463,6 +464,23 @@ export function AssessmentsPage() {
               </SelectGroup>
             </SelectContent>
           </Select>
+          <Button
+            type="button"
+            variant="outline"
+            size="icon"
+            className="h-10 w-10 shrink-0"
+            disabled={!q && statusFilter === 'all' && gradeFilter === 'all'}
+            title="Clear filters"
+            aria-label="Clear filters"
+            onClick={() => {
+              setQ('');
+              setStatusFilter('all');
+              setGradeFilter('all');
+              setPage(1);
+            }}
+          >
+            <FilterX className="h-4 w-4" />
+          </Button>
         </div>
       </div>
 

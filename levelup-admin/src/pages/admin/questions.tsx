@@ -6,6 +6,7 @@ import {
   AlertTriangle,
   ArrowLeft,
   CheckCircle2,
+  FilterX,
   ImagePlus,
   Loader2,
   Pencil,
@@ -157,7 +158,7 @@ export function QuestionsPage() {
   const { token } = useAuth();
   const qc = useQueryClient();
   const [q, setQ] = useState('');
-  const debouncedQ = useDebounce(q, 400);
+  const debouncedQ = useDebounce(q, 1000);
   const searchQ = debouncedQ.trim();
   const [page, setPage] = useState(1);
   const [limit, setLimit] = useState(20);
@@ -615,8 +616,8 @@ export function QuestionsPage() {
         }
       />
 
-      <div className="mb-4">
-        <div className="relative min-w-0 w-full">
+      <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-center">
+        <div className="relative min-w-0 flex-1">
           <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
           <Input
             className="pl-9"
@@ -625,6 +626,21 @@ export function QuestionsPage() {
             onChange={(e) => setQ(e.target.value)}
           />
         </div>
+        <Button
+          type="button"
+          variant="outline"
+          size="icon"
+          className="h-10 w-10 shrink-0"
+          disabled={!q}
+          title="Clear filters"
+          aria-label="Clear filters"
+          onClick={() => {
+            setQ('');
+            setPage(1);
+          }}
+        >
+          <FilterX className="h-4 w-4" />
+        </Button>
       </div>
 
       {questions.isError ? (
@@ -721,7 +737,7 @@ export function QuestionsPage() {
                           className="flex gap-2 text-sm leading-relaxed text-foreground"
                         >
                           <span className="mt-0.5 shrink-0 font-medium text-muted-foreground">{index + 1}.</span>
-                          <span className="min-w-0 break-words">{issue}</span>
+                          <span className="min-w-0 wrap-break-word">{issue}</span>
                         </li>
                       ))}
                     </ul>

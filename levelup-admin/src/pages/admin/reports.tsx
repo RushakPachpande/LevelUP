@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { CheckCircle2, Download, Loader2, Search, Trash2, X, XCircle } from 'lucide-react';
+import { CheckCircle2, Download, FilterX, Loader2, Search, Trash2, X, XCircle } from 'lucide-react';
 import { toast } from 'sonner';
 import { API_URL, api } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
@@ -45,11 +45,11 @@ import { cn } from '@/lib/utils';
 type ReportType = 'students' | 'grade' | 'assessment' | 'subject' | 'question';
 
 const TABS: { id: ReportType; label: string }[] = [
-  { id: 'students', label: 'Students' },
-  { id: 'grade', label: 'Grade' },
   { id: 'assessment', label: 'Assessment' },
+  { id: 'grade', label: 'Grade' },
   { id: 'subject', label: 'Subject' },
   { id: 'question', label: 'Question' },
+  { id: 'students', label: 'Students' },
 ];
 
 type Filters = {
@@ -127,12 +127,12 @@ function formatAnswer(answer: unknown): string {
 export function ReportsPage() {
   const { token } = useAuth();
   const qc = useQueryClient();
-  const [type, setType] = useState<ReportType>('students');
+  const [type, setType] = useState<ReportType>('assessment');
   const [gradeId, setGradeId] = useState('');
   const [assessmentId, setAssessmentId] = useState('');
   const [subjectId, setSubjectId] = useState('');
   const [q, setQ] = useState('');
-  const debouncedQ = useDebounce(q, 400);
+  const debouncedQ = useDebounce(q, 1000);
   const searchQ = debouncedQ.trim();
   const [page, setPage] = useState(1);
   const [limit, setLimit] = useState(20);
@@ -503,6 +503,26 @@ export function ReportsPage() {
                 </SelectContent>
               </Select>
             )}
+
+            <Button
+              type="button"
+              variant="outline"
+              size="icon"
+              className="h-10 w-10 shrink-0"
+              disabled={!q && !gradeId && !assessmentId && !subjectId}
+              title="Clear filters"
+              aria-label="Clear filters"
+              onClick={() => {
+                setQ('');
+                setGradeId('');
+                setAssessmentId('');
+                setSubjectId('');
+                setPage(1);
+                setSelectedStudentId(null);
+              }}
+            >
+              <FilterX className="h-4 w-4" />
+            </Button>
           </div>
         </div>
 

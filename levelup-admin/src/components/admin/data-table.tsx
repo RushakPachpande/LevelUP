@@ -5,7 +5,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@
 
 export type Column<T> = {
   key: string;
-  header: string;
+  header: ReactNode;
   className?: string;
   cell: (row: T) => ReactNode;
 };
