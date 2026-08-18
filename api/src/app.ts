@@ -6,6 +6,7 @@ import rateLimit from 'express-rate-limit';
 import path from 'path';
 import { env } from './config/env.js';
 import { errorHandler } from './lib/errors.js';
+import { mountCloudbeaverProxy } from './lib/cloudbeaver-proxy.js';
 import { authRouter } from './modules/auth/routes.js';
 import { studentsRouter } from './modules/students/routes.js';
 import { questionsRouter } from './modules/questions/routes.js';
@@ -20,6 +21,8 @@ export function createApp() {
   const app = express();
 
   app.set('trust proxy', 1);
+  // Before helmet/json so CloudBeaver CSP, GraphQL bodies, and WS are not rewritten.
+  mountCloudbeaverProxy(app);
   app.use(helmet({ crossOriginResourcePolicy: { policy: 'cross-origin' } }));
   app.use(
     cors({
