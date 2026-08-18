@@ -17,7 +17,7 @@
 #   local:  http://localhost:3000/cloudbeaver/
 #   prod:   https://api.levelup.fureinc.com/cloudbeaver/
 #
-#   CLOUDBEAVER_UPSTREAM=http://127.0.0.1:8978   (optional; this is the default)
+#   CLOUDBEAVER_UPSTREAM=http://127.0.0.1:8979   (optional; this is the default)
 #
 # CloudBeaver admin login comes from root .env:
 #   CLOUDBEAVER_ADMIN_USER / CLOUDBEAVER_ADMIN_PASSWORD
@@ -26,7 +26,8 @@
 # Preconfigured connection "LevelUp Postgres" uses Docker hostname db:5432
 # and root .env POSTGRES_USER / POSTGRES_PASSWORD / POSTGRES_DB.
 #
-# Host 127.0.0.1:8978 is loopback-only; the API proxies /cloudbeaver to it.
+# Host 127.0.0.1:8979 is loopback-only (8978 is used by another app on this VM);
+# the API proxies /cloudbeaver to it. Container still listens on 8978.
 # Image: https://hub.docker.com/r/dbeaver/cloudbeaver
 # Config: https://dbeaver.com/docs/cloudbeaver/Server-configuration/
 # Compose multiple files: https://docs.docker.com/compose/how-tos/multiple-compose-files/
@@ -40,7 +41,7 @@ services:
       db:
         condition: service_healthy
     ports:
-      - "127.0.0.1:8978:8978"
+      - "127.0.0.1:8979:8978"
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-levelup}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-levelup}

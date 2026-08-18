@@ -39,4 +39,13 @@ cat > /opt/cloudbeaver/conf/initial-data-sources.conf <<EOF
 }
 EOF
 
-exec ./run-server.sh
+# CloudBeaver 25+/26 images use launch-product.sh (ENTRYPOINT). Older images used run-server.sh.
+if [ -f ./launch-product.sh ]; then
+  exec ./launch-product.sh
+fi
+if [ -f ./run-server.sh ]; then
+  exec ./run-server.sh
+fi
+echo "CloudBeaver start script not found in /opt/cloudbeaver" >&2
+ls -la /opt/cloudbeaver >&2
+exit 127
