@@ -9,6 +9,7 @@ export const QUESTION_TYPES = [
   { value: 'long_text', label: 'Long text' },
   { value: 'image_mcq', label: 'Image multiple choice' },
   { value: 'image_selection', label: 'Image selection' },
+  { value: 'comprehension_mcq', label: 'Reading comprehension' },
 ] as const;
 
 export type QuestionTypeValue = (typeof QUESTION_TYPES)[number]['value'];

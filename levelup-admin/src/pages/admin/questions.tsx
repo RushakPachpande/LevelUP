@@ -78,6 +78,8 @@ type Question = {
   subjectId: string;
   grade: { label: string };
   subject: { name: string };
+  passageId?: string | null;
+  passage?: { id: string; title: string | null; body: string } | null;
 };
 
 type FormState = {
@@ -87,6 +89,10 @@ type FormState = {
   numericalAnswer: string;
   textAnswer: string;
   imageUrl: string;
+  passageId: string;
+  passageTitle: string;
+  passageBody: string;
+  useExistingPassage: boolean;
 };
 
 function newOption(partial?: Partial<OptionRow>): OptionRow {
@@ -103,7 +109,7 @@ function defaultOptionsForType(type: string): OptionRow[] {
   if (type === 'true_false') {
     return [newOption({ text: 'True', correct: true }), newOption({ text: 'False', correct: false })];
   }
-  if (type === 'single_mcq' || type === 'multiple_mcq' || type === 'image_mcq' || type === 'image_selection') {
+  if (type === 'single_mcq' || type === 'multiple_mcq' || type === 'image_mcq' || type === 'image_selection' || type === 'comprehension_mcq') {
     return [
       newOption({ text: '', correct: true }),
       newOption({ text: '', correct: false }),
@@ -122,6 +128,10 @@ function emptyForm(type = 'single_mcq'): FormState {
     numericalAnswer: '',
     textAnswer: '',
     imageUrl: '',
+    passageId: '',
+    passageTitle: '',
+    passageBody: '',
+    useExistingPassage: false,
   };
 }
 
@@ -139,8 +149,16 @@ function mapOptionsOnTypeChange(prev: FormState, nextType: string): FormState {
         correct: nextType === 'multiple_mcq' || nextType === 'image_selection' ? o.correct : i === 0 && o.correct,
       }))
     : nextDefaults;
-  while (preserved.length < 4 && (nextType === 'single_mcq' || nextType === 'multiple_mcq' || nextType === 'image_mcq')) {
+  while (preserved.length < 4 && (nextType === 'single_mcq' || nextType === 'multiple_mcq' || nextType === 'image_mcq' || nextType === 'comprehension_mcq')) {
     preserved.push(newOption());
+  }
+  if (nextType === 'comprehension_mcq') {
+    const firstCorrect = preserved.findIndex((o) => o.correct);
+    return {
+      ...prev,
+      type: nextType,
+      options: preserved.slice(0, 4).map((o, i) => ({ ...o, correct: i === (firstCorrect >= 0 ? firstCorrect : 0) })),
+    };
   }
   if (nextType === 'single_mcq' || nextType === 'image_mcq' || nextType === 'true_false') {
     const firstCorrect = preserved.findIndex((o) => o.correct);
@@ -220,7 +238,17 @@ export function QuestionsPage() {
     },
   });
 
-  const choiceTypes = ['single_mcq', 'multiple_mcq', 'true_false', 'image_mcq', 'image_selection'];
+  const passages = useQuery({
+    queryKey: ['passages', gradeId, subjectId],
+    enabled: !!token && nested && !!gradeId && !!subjectId && form.type === 'comprehension_mcq' && open,
+    queryFn: () =>
+      api<{ passages: { id: string; title: string | null; body: string; _count: { questions: number } }[] }>(
+        `/api/questions/passages?gradeId=${gradeId}&subjectId=${subjectId}`,
+        { token },
+      ),
+  });
+
+  const choiceTypes = ['single_mcq', 'multiple_mcq', 'true_false', 'image_mcq', 'image_selection', 'comprehension_mcq'];
   const multiCorrect = form.type === 'multiple_mcq' || form.type === 'image_selection';
   const isImageSelection = form.type === 'image_selection';
 
@@ -267,7 +295,18 @@ export function QuestionsPage() {
         correctAnswer = form.textAnswer.trim();
       }
 
-      const body = {
+      if (form.type === 'comprehension_mcq') {
+        const filled = form.options.filter((o) => o.text.trim());
+        if (filled.length !== 4) throw new Error('Reading comprehension needs exactly 4 options');
+        if (!form.useExistingPassage && !form.passageBody.trim()) {
+          throw new Error('Passage text is required');
+        }
+        if (form.useExistingPassage && !form.passageId) {
+          throw new Error('Select an existing passage');
+        }
+      }
+
+      const body: Record<string, unknown> = {
         gradeId,
         subjectId,
         assessmentId,
@@ -275,6 +314,22 @@ export function QuestionsPage() {
         content,
         correctAnswer,
       };
+      if (form.type === 'comprehension_mcq') {
+        if (form.useExistingPassage) {
+          body.passageId = form.passageId;
+          if (form.passageBody.trim()) {
+            body.passage = {
+              title: form.passageTitle.trim() || null,
+              body: form.passageBody.trim(),
+            };
+          }
+        } else {
+          body.passage = {
+            title: form.passageTitle.trim() || null,
+            body: form.passageBody.trim(),
+          };
+        }
+      }
       if (editingId) {
         return api(`/api/questions/${editingId}`, { method: 'PATCH', token, body: JSON.stringify(body) });
       }
@@ -283,6 +338,7 @@ export function QuestionsPage() {
     onSuccess: () => {
       toast.success(editingId ? 'Question updated' : 'Question added');
       qc.invalidateQueries({ queryKey: ['questions', gradeId, subjectId] });
+      qc.invalidateQueries({ queryKey: ['passages', gradeId, subjectId] });
       setOpen(false);
       setEditingId(null);
       setForm(emptyForm());
@@ -471,7 +527,7 @@ export function QuestionsPage() {
         : [String(row.correctAnswer ?? '')];
       options = opts.map((text) => newOption({ text, correct: correctList.includes(text) }));
       if (!options.length) options = defaultOptionsForType(row.type);
-      if ((row.type === 'single_mcq' || row.type === 'true_false' || row.type === 'image_mcq') && !options.some((o) => o.correct)) {
+      if ((row.type === 'single_mcq' || row.type === 'true_false' || row.type === 'image_mcq' || row.type === 'comprehension_mcq') && !options.some((o) => o.correct)) {
         options[0].correct = true;
       }
     }
@@ -485,6 +541,10 @@ export function QuestionsPage() {
       textAnswer:
         row.type === 'short_text' || row.type === 'long_text' ? String(row.correctAnswer ?? '') : '',
       imageUrl: row.content.imageUrl ?? '',
+      passageId: row.passageId ?? row.passage?.id ?? '',
+      passageTitle: row.passage?.title ?? '',
+      passageBody: row.passage?.body ?? '',
+      useExistingPassage: Boolean(row.passageId ?? row.passage?.id),
     });
     setOpen(true);
   }
@@ -508,7 +568,16 @@ export function QuestionsPage() {
       {
         key: 'text',
         header: 'Question',
-        cell: (row) => <span className="line-clamp-2 max-w-md font-medium">{row.content.text}</span>,
+        cell: (row) => (
+          <div className="max-w-md">
+            <span className="line-clamp-2 font-medium">{row.content.text}</span>
+            {row.passage ? (
+              <span className="mt-1 line-clamp-1 block text-xs text-muted-foreground">
+                Passage: {row.passage.title || row.passage.body}
+              </span>
+            ) : null}
+          </div>
+        ),
       },
       {
         key: 'type',
@@ -805,6 +874,75 @@ export function QuestionsPage() {
                 </Select>
               </div>
 
+              {form.type === 'comprehension_mcq' ? (
+                <div className="space-y-3 rounded-lg border border-border p-3">
+                  <Label>Shared passage</Label>
+                  <div className="flex gap-4 text-sm">
+                    <label className="flex items-center gap-2">
+                      <input
+                        type="radio"
+                        name="passage-mode"
+                        checked={!form.useExistingPassage}
+                        onChange={() => setForm((f) => ({ ...f, useExistingPassage: false, passageId: '' }))}
+                      />
+                      New passage
+                    </label>
+                    <label className="flex items-center gap-2">
+                      <input
+                        type="radio"
+                        name="passage-mode"
+                        checked={form.useExistingPassage}
+                        onChange={() => setForm((f) => ({ ...f, useExistingPassage: true }))}
+                      />
+                      Existing passage
+                    </label>
+                  </div>
+                  {form.useExistingPassage ? (
+                    <Select
+                      value={form.passageId || undefined}
+                      onValueChange={(id) => {
+                        const selected = passages.data?.passages.find((p) => p.id === id);
+                        setForm((f) => ({
+                          ...f,
+                          passageId: id,
+                          passageTitle: selected?.title ?? '',
+                          passageBody: selected?.body ?? f.passageBody,
+                        }));
+                      }}
+                    >
+                      <SelectTrigger>
+                        <SelectValue placeholder="Choose a passage" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectGroup>
+                          {(passages.data?.passages ?? []).map((p) => (
+                            <SelectItem key={p.id} value={p.id}>
+                              {(p.title || p.body.slice(0, 48)) + ` (${p._count.questions} Q)`}
+                            </SelectItem>
+                          ))}
+                        </SelectGroup>
+                      </SelectContent>
+                    </Select>
+                  ) : (
+                    <Input
+                      placeholder="Passage title (optional)"
+                      value={form.passageTitle}
+                      onChange={(e) => setForm({ ...form, passageTitle: e.target.value })}
+                    />
+                  )}
+                  <Textarea
+                    required={!form.useExistingPassage}
+                    className="min-h-32"
+                    placeholder="Passage students will read (up to 1000 words)"
+                    value={form.passageBody}
+                    onChange={(e) => setForm({ ...form, passageBody: e.target.value })}
+                  />
+                  <p className="text-xs text-muted-foreground">
+                    This passage stays visible while students answer each related question.
+                  </p>
+                </div>
+              ) : null}
+
               <div className="space-y-2">
                 <Label>Question image (optional)</Label>
                 <Input
@@ -841,7 +979,7 @@ export function QuestionsPage() {
                 <div className="space-y-3">
                   <div className="flex items-center justify-between">
                     <Label>Answer options</Label>
-                    {form.type !== 'true_false' ? (
+                    {form.type !== 'true_false' && form.type !== 'comprehension_mcq' ? (
                       <Button
                         type="button"
                         size="sm"
@@ -867,7 +1005,11 @@ export function QuestionsPage() {
                           />
                           <Input
                             value={opt.text}
-                            placeholder={`Option ${index + 1}`}
+                            placeholder={
+                              form.type === 'comprehension_mcq'
+                                ? `Option ${String.fromCharCode(65 + index)}`
+                                : `Option ${index + 1}`
+                            }
                             onChange={(e) =>
                               setForm((f) => ({
                                 ...f,
@@ -875,7 +1017,7 @@ export function QuestionsPage() {
                               }))
                             }
                           />
-                          {form.type !== 'true_false' && form.options.length > 2 ? (
+                          {form.type !== 'true_false' && form.type !== 'comprehension_mcq' && form.options.length > 2 ? (
                             <Button
                               type="button"
                               size="icon"
