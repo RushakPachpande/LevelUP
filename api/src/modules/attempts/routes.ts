@@ -18,6 +18,7 @@ import {
   isTimeExpired,
   shuffle,
 } from '../../lib/attempt-lifecycle.js';
+import { selectAttemptQuestions } from '../../lib/select-attempt-questions.js';
 import {
   attemptToSimpleState,
   getActiveAssessmentForStudent,
@@ -276,12 +277,20 @@ attemptsRouter.post(
           subjectId: req.body.subjectId,
           status: 'active',
         },
+        orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
       });
       if (questions.length === 0) {
         throw new AppError(400, 'No questions available for this grade and subject');
       }
-      if (assessment.shuffleQuestions) questions = shuffle(questions);
-      questions = questions.slice(0, assessment.questionsPerSubject);
+      questions = selectAttemptQuestions(
+        questions,
+        assessment.questionsPerSubject,
+        assessment.shuffleQuestions,
+        shuffle,
+      );
+      if (questions.length === 0) {
+        throw new AppError(400, 'No questions available that fit this assessment quota');
+      }
       const questionOrder = questions.map((q) => q.id);
 
       const optionOrders: Record<string, string[]> = {};
@@ -409,11 +418,23 @@ attemptsRouter.get('/:attemptId/current', requireAuth, requireStudent, async (re
     if (!questionId) {
       return res.json({ completed: true, attempt: { assessmentId: attempt.assessmentId } });
     }
-    const question = await prisma.question.findUnique({ where: { id: questionId } });
+    const question = await prisma.question.findUnique({
+      where: { id: questionId },
+      include: { passage: true },
+    });
     if (!question) throw new AppError(500, 'Question missing');
 
     const optionOrders = (attempt.optionOrders ?? {}) as Record<string, string[]>;
     const remainingMs = Math.max(0, attempt.deadlineAt.getTime() - Date.now());
+    const siblingIds = question.passageId
+      ? (
+          await prisma.question.findMany({
+            where: { id: { in: attempt.questionOrder }, passageId: question.passageId },
+            select: { id: true },
+          })
+        ).map((q) => q.id)
+      : [];
+    const orderedSiblings = attempt.questionOrder.filter((id) => siblingIds.includes(id));
     res.json({
       attempt: {
         id: attempt.id,
@@ -432,6 +453,15 @@ attemptsRouter.get('/:attemptId/current', requireAuth, requireStudent, async (re
         type: question.type,
         content: stripCorrect(question.content, optionOrders[question.id]),
       },
+      passage: question.passage
+        ? { id: question.passage.id, title: question.passage.title, body: question.passage.body }
+        : undefined,
+      passageMeta: question.passage
+        ? {
+            indexInPassage: orderedSiblings.indexOf(question.id) + 1,
+            totalInPassage: orderedSiblings.length,
+          }
+        : undefined,
       serverNow: new Date().toISOString(),
     });
   } catch (err) {

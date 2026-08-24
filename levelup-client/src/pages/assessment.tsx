@@ -43,6 +43,8 @@ type CurrentPayload = {
       images?: { id: string; label: string; url?: string | null }[];
     };
   };
+  passage?: { id: string; title?: string | null; body: string };
+  passageMeta?: { indexInPassage: number; totalInPassage: number };
   serverNow?: string;
 };
 
@@ -261,7 +263,13 @@ export function AssessmentPage() {
   }
 
   const q = data?.question;
+  const passage = data?.passage;
   const progressLabel = `Q ${(data?.attempt?.currentIndex ?? 0) + 1}/${data?.attempt?.total ?? '—'}`;
+  const passageProgress =
+    data?.passageMeta != null
+      ? `Passage question ${data.passageMeta.indexInPassage} of ${data.passageMeta.totalInPassage}`
+      : null;
+  const layoutWidth = passage ? 'max-w-6xl' : 'max-w-3xl';
 
   return (
     <div
@@ -278,10 +286,13 @@ export function AssessmentPage() {
       />
 
       <header className="sticky top-0 z-40 border-b border-border/80 bg-card/90 backdrop-blur">
-        <div className="mx-auto flex max-w-3xl flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-6">
+        <div className={cn('mx-auto flex flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-6', layoutWidth)}>
           <div className="min-w-0">
             <p className="truncate text-sm font-medium text-foreground">{data?.attempt?.subject.name}</p>
-            <p className="text-xs text-muted-foreground">{progressLabel}</p>
+            <p className="text-xs text-muted-foreground">
+              {progressLabel}
+              {passageProgress ? ` · ${passageProgress}` : ''}
+            </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
             <ThemeToggle />
@@ -306,12 +317,23 @@ export function AssessmentPage() {
         </div>
       </header>
 
-      <main className="mx-auto w-full max-w-3xl px-4 py-6 sm:px-6">
+      <main className={cn('mx-auto w-full px-4 py-6 sm:px-6', layoutWidth)}>
         <Card className="border-border/80 shadow-sm">
           <CardContent className="space-y-4 pt-5">
             {isLoading ? <p className="text-muted-foreground">Loading question…</p> : null}
             {q ? (
-              <div className="space-y-4">
+              <div className={cn(passage ? 'grid gap-6 lg:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)]' : 'space-y-4')}>
+                {passage ? (
+                  <section className="max-h-[40vh] overflow-y-auto rounded-lg border border-border bg-muted/30 p-4 lg:sticky lg:top-24 lg:max-h-[calc(100vh-8rem)]">
+                    {passage.title ? (
+                      <h2 className="mb-2 font-display text-lg font-semibold">{passage.title}</h2>
+                    ) : (
+                      <h2 className="mb-2 text-sm font-medium text-muted-foreground">Passage</h2>
+                    )}
+                    <p className="whitespace-pre-wrap text-base leading-relaxed text-foreground">{passage.body}</p>
+                  </section>
+                ) : null}
+                <div className="space-y-4">
                 <h1 className="font-display text-2xl font-semibold leading-snug">{q.content.text}</h1>
                 {q.content.imageUrl ? (
                   <img
@@ -321,18 +343,27 @@ export function AssessmentPage() {
                   />
                 ) : null}
 
-                {(q.type === 'single_mcq' || q.type === 'true_false' || q.type === 'image_mcq') &&
-                  q.content.options?.map((opt) => (
+                {(q.type === 'single_mcq' ||
+                  q.type === 'true_false' ||
+                  q.type === 'image_mcq' ||
+                  q.type === 'comprehension_mcq') &&
+                  q.content.options?.map((opt, index) => (
                     <label
                       key={opt}
-                      className="flex cursor-pointer items-center gap-3 rounded-lg border border-border p-3 hover:bg-accent"
+                      className="flex cursor-pointer items-start gap-3 rounded-lg border border-border p-3 hover:bg-accent"
                     >
                       <input
                         type="radio"
                         name="opt"
+                        className="mt-1"
                         checked={answer === opt}
                         onChange={() => setAnswer(opt)}
                       />
+                      {q.type === 'comprehension_mcq' ? (
+                        <span className="mt-0.5 w-6 shrink-0 font-semibold text-muted-foreground">
+                          {String.fromCharCode(65 + index)}.
+                        </span>
+                      ) : null}
                       <span>{opt}</span>
                     </label>
                   ))}
@@ -407,6 +438,7 @@ export function AssessmentPage() {
                 >
                   {submitMut.isPending ? 'Saving…' : 'Submit & next'}
                 </Button>
+                </div>
               </div>
             ) : null}
           </CardContent>
