@@ -27,7 +27,7 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog';
 import { Sheet, SheetBody, SheetContent, SheetFooter, SheetHeader, SheetTitle } from '@/components/ui/sheet';
-import { ConfirmDialog } from '@/components/confirm-dialog';
+import { PasswordConfirmDialog } from '@/components/password-confirm-dialog';
 
 type AdminUser = {
   id: string;
@@ -54,6 +54,7 @@ export function UsersPage() {
   const [resetTarget, setResetTarget] = useState<AdminUser | null>(null);
   const [newPassword, setNewPassword] = useState('');
   const [deactivateTarget, setDeactivateTarget] = useState<AdminUser | null>(null);
+  const [deactivatePassword, setDeactivatePassword] = useState('');
 
   const users = useQuery({
     queryKey: ['admin-users'],
@@ -101,16 +102,20 @@ export function UsersPage() {
   });
 
   const toggleMut = useMutation({
-    mutationFn: (u: AdminUser) =>
-      api(`/api/users/${u.id}`, {
+    mutationFn: ({ user, password }: { user: AdminUser; password?: string }) =>
+      api(`/api/users/${user.id}`, {
         method: 'PATCH',
         token,
-        body: JSON.stringify({ isActive: !u.isActive }),
+        body: JSON.stringify({
+          isActive: !user.isActive,
+          ...(user.isActive && password ? { password } : {}),
+        }),
       }),
     onSuccess: () => {
       toast.success('User updated');
       qc.invalidateQueries({ queryKey: ['admin-users'] });
       setDeactivateTarget(null);
+      setDeactivatePassword('');
     },
     onError: (e: Error) => toast.error(e.message || 'Update failed'),
   });
@@ -194,7 +199,11 @@ export function UsersPage() {
               <Button
                 size="sm"
                 variant={u.isActive ? 'destructive' : 'secondary'}
-                onClick={() => (u.isActive ? setDeactivateTarget(u) : toggleMut.mutate(u))}
+                onClick={() =>
+                  u.isActive
+                    ? (setDeactivatePassword(''), setDeactivateTarget(u))
+                    : toggleMut.mutate({ user: u })
+                }
               >
                 {u.isActive ? <UserX className="h-4 w-4" /> : <UserCog className="h-4 w-4" />}
                 {u.isActive ? 'Deactivate' : 'Activate'}
@@ -465,16 +474,25 @@ export function UsersPage() {
         </SheetContent>
       </Sheet>
 
-      <ConfirmDialog
+      <PasswordConfirmDialog
         open={!!deactivateTarget}
-        onOpenChange={(v) => !v && setDeactivateTarget(null)}
+        onOpenChange={(open) => {
+          if (toggleMut.isPending) return;
+          if (!open) {
+            setDeactivateTarget(null);
+            setDeactivatePassword('');
+          }
+        }}
         title="Deactivate user?"
         description={`“${deactivateTarget?.name ?? ''}” will no longer be able to sign in.`}
+        password={deactivatePassword}
+        onPasswordChange={setDeactivatePassword}
         confirmLabel="Deactivate"
-        variant="destructive"
         loading={toggleMut.isPending}
         onConfirm={() => {
-          if (deactivateTarget) toggleMut.mutate(deactivateTarget);
+          if (deactivateTarget) {
+            toggleMut.mutate({ user: deactivateTarget, password: deactivatePassword });
+          }
         }}
       />
     </div>

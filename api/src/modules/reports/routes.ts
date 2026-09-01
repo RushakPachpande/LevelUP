@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { z } from 'zod';
-import bcrypt from 'bcryptjs';
 import { prisma } from '../../lib/prisma.js';
+import { verifyAdminPassword } from '../../lib/verify-admin-password.js';
 import { AppError } from '../../lib/errors.js';
 import { validateBody } from '../../middleware/validate.js';
 import { AuthedRequest, requireAuth, requireAdmin, requireStaff } from '../../middleware/auth.js';
@@ -35,14 +35,7 @@ reportsRouter.post(
     try {
       const schoolId = req.auth!.schoolId!;
       const { password } = req.body as { password: string; confirm: true };
-
-      const user = await prisma.user.findFirst({
-        where: { id: req.auth!.sub, schoolId, isActive: true },
-      });
-      if (!user) throw new AppError(401, 'Unauthorized');
-
-      const passwordOk = await bcrypt.compare(password, user.passwordHash);
-      if (!passwordOk) throw new AppError(403, 'Invalid password');
+      await verifyAdminPassword(req, password);
 
       const deleted = await prisma.$transaction(async (tx) => {
         const responses = await tx.attemptResponse.deleteMany({

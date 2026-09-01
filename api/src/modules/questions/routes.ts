@@ -12,6 +12,9 @@ import { AuthedRequest, requireAuth, requireStaff } from '../../middleware/auth.
 import { assessmentSlug, storage, subjectCodeSegment } from '../../lib/storage.js';
 import { UPLOAD_LIMITS } from '../../lib/upload-limits.js';
 import { assertComprehensionQuestion, assertPassageBody } from '../../lib/passage.js';
+import { excelCellToString, isInvalidImportText } from '../../lib/excel-cell.js';
+import { assessmentPassageScope, assessmentQuestionScope } from '../../lib/question-scope.js';
+import { verifyAdminPassword } from '../../lib/verify-admin-password.js';
 
 const imageUpload = multer({
   storage: multer.memoryStorage(),
@@ -73,6 +76,7 @@ async function resolvePassageId(params: {
   schoolId: string;
   gradeId: string;
   subjectId: string;
+  assessmentId?: string | null;
   type: QuestionType;
   passageId?: string | null;
   passage?: { title?: string | null; body: string };
@@ -80,6 +84,7 @@ async function resolvePassageId(params: {
   if (params.type !== 'comprehension_mcq') {
     return null;
   }
+  const scope = assessmentPassageScope(params.assessmentId ?? undefined);
   if (params.passageId) {
     const existing = await prisma.passage.findFirst({
       where: {
@@ -87,6 +92,7 @@ async function resolvePassageId(params: {
         schoolId: params.schoolId,
         gradeId: params.gradeId,
         subjectId: params.subjectId,
+        ...(scope ?? {}),
       },
     });
     if (!existing) throw new AppError(400, 'Passage not found for this grade and subject');
@@ -108,6 +114,7 @@ async function resolvePassageId(params: {
       schoolId: params.schoolId,
       gradeId: params.gradeId,
       subjectId: params.subjectId,
+      assessmentId: params.assessmentId ?? null,
       title: params.passage.title?.trim() || null,
       body,
     },
@@ -163,14 +170,7 @@ type ImportRow = {
 };
 
 function cellStr(value: unknown): string {
-  if (value == null) return '';
-  if (typeof value === 'object' && value !== null && 'text' in value) {
-    return String((value as { text: unknown }).text ?? '').trim();
-  }
-  if (typeof value === 'object' && value !== null && 'result' in value) {
-    return String((value as { result: unknown }).result ?? '').trim();
-  }
-  return String(value).trim();
+  return excelCellToString(value);
 }
 
 function collectOptions(row: ImportRow): string[] {
@@ -204,7 +204,7 @@ function buildQuestionFromImportRow(row: ImportRow): {
     throw new Error(`Invalid type "${row.type ?? ''}". Use: ${QUESTION_TYPE_VALUES.join(', ')}`);
   }
   const text = (row.text ?? '').trim();
-  if (!text) throw new Error('Question text is required');
+  if (isInvalidImportText(text)) throw new Error('Question text is required');
 
   const stemImageUrl = (row.stemImageUrl ?? '').trim();
   const correctRaw = (row.correctAnswer ?? '').trim();
@@ -600,12 +600,15 @@ questionsRouter.get('/', async (req: AuthedRequest, res, next) => {
     const page = Math.max(1, Number(req.query.page) || 1);
     const limit = Math.min(100, Math.max(1, Number(req.query.limit) || 20));
     const q = String(req.query.q ?? '').trim();
+    const assessmentId = String(req.query.assessmentId ?? '').trim() || undefined;
+    const scope = assessmentQuestionScope(assessmentId);
     const where = {
       schoolId,
       ...(req.query.gradeId ? { gradeId: String(req.query.gradeId) } : {}),
       ...(req.query.subjectId ? { subjectId: String(req.query.subjectId) } : {}),
       ...(req.query.type ? { type: String(req.query.type) as QuestionType } : {}),
       ...(req.query.status ? { status: String(req.query.status) as QuestionStatus } : {}),
+      ...(scope ?? {}),
       ...(q
         ? {
             content: {
@@ -616,7 +619,7 @@ questionsRouter.get('/', async (req: AuthedRequest, res, next) => {
           }
         : {}),
     };
-    const [total, questions] = await Promise.all([
+    const [total, questions, legacyCount] = await Promise.all([
       prisma.question.count({ where }),
       prisma.question.findMany({
         where,
@@ -625,8 +628,18 @@ questionsRouter.get('/', async (req: AuthedRequest, res, next) => {
         skip: (page - 1) * limit,
         take: limit,
       }),
+      assessmentId && req.query.gradeId && req.query.subjectId
+        ? prisma.question.count({
+            where: {
+              schoolId,
+              gradeId: String(req.query.gradeId),
+              subjectId: String(req.query.subjectId),
+              assessmentId: null,
+            },
+          })
+        : Promise.resolve(0),
     ]);
-    res.json({ questions, total, page, limit });
+    res.json({ questions, total, page, limit, legacyCount });
   } catch (err) {
     next(err);
   }
@@ -637,9 +650,11 @@ questionsRouter.get('/passages', async (req: AuthedRequest, res, next) => {
     const schoolId = req.auth!.schoolId!;
     const gradeId = String(req.query.gradeId ?? '');
     const subjectId = String(req.query.subjectId ?? '');
+    const assessmentId = String(req.query.assessmentId ?? '').trim() || undefined;
     if (!gradeId || !subjectId) throw new AppError(400, 'gradeId and subjectId are required');
+    const scope = assessmentPassageScope(assessmentId);
     const passages = await prisma.passage.findMany({
-      where: { schoolId, gradeId, subjectId },
+      where: { schoolId, gradeId, subjectId, ...(scope ?? {}) },
       orderBy: { updatedAt: 'desc' },
       include: { _count: { select: { questions: true } } },
     });
@@ -672,6 +687,7 @@ questionsRouter.post('/passages', validateBody(z.object({
         schoolId,
         gradeId: data.gradeId,
         subjectId: data.subjectId,
+        assessmentId: data.assessmentId ?? null,
         title: data.title?.trim() || null,
         body,
       },
@@ -689,11 +705,12 @@ questionsRouter.post('/', validateBody(questionSchema), async (req: AuthedReques
     const text = typeof data.content?.text === 'string' ? data.content.text.trim() : '';
     if (!text) throw new AppError(400, 'Question text is required');
     await assertGradeSubjectContext(schoolId, data.gradeId, data.subjectId, data.assessmentId);
-    const { assessmentId: _assessmentId, passage, ...createData } = data;
+    const { passage, ...createData } = data;
     const passageId = await resolvePassageId({
       schoolId,
       gradeId: createData.gradeId,
       subjectId: createData.subjectId,
+      assessmentId: createData.assessmentId ?? null,
       type: createData.type,
       passageId: createData.passageId,
       passage,
@@ -710,6 +727,7 @@ questionsRouter.post('/', validateBody(questionSchema), async (req: AuthedReques
         schoolId,
         gradeId: createData.gradeId,
         subjectId: createData.subjectId,
+        assessmentId: createData.assessmentId ?? null,
         type: createData.type,
         content: createData.content as object,
         correctAnswer: createData.correctAnswer as object | undefined,
@@ -737,12 +755,14 @@ questionsRouter.patch('/:id', validateBody(questionSchema.partial()), async (req
     const gradeId = body.gradeId ?? existing.gradeId;
     const subjectId = body.subjectId ?? existing.subjectId;
     await assertGradeSubjectContext(schoolId, gradeId, subjectId, body.assessmentId);
-    const { assessmentId: _assessmentId, passage, ...patchData } = body;
+    const assessmentId = body.assessmentId ?? existing.assessmentId;
+    const { passage, ...patchData } = body;
     const type = patchData.type ?? existing.type;
     const passageId = await resolvePassageId({
       schoolId,
       gradeId,
       subjectId,
+      assessmentId,
       type,
       passageId: patchData.passageId !== undefined ? patchData.passageId : existing.passageId,
       passage,
@@ -756,6 +776,7 @@ questionsRouter.patch('/:id', validateBody(questionSchema.partial()), async (req
       data: {
         gradeId,
         subjectId,
+        assessmentId,
         type,
         content: patchData.content as object | undefined,
         correctAnswer: patchData.correctAnswer as object | undefined,
@@ -773,11 +794,29 @@ questionsRouter.patch('/:id', validateBody(questionSchema.partial()), async (req
   }
 });
 
-questionsRouter.delete('/:id', async (req: AuthedRequest, res, next) => {
+questionsRouter.delete(
+  '/:id',
+  validateBody(
+    z.object({
+      password: z.string().min(1, 'Password is required'),
+      confirm: z.literal(true),
+    }),
+  ),
+  async (req: AuthedRequest, res, next) => {
   try {
     const schoolId = req.auth!.schoolId!;
     const existing = await prisma.question.findFirst({ where: { id: req.params.id, schoolId } });
     if (!existing) throw new AppError(404, 'Question not found');
+    await verifyAdminPassword(req, req.body.password);
+
+    const responseCount = await prisma.attemptResponse.count({ where: { questionId: existing.id } });
+    if (responseCount > 0) {
+      throw new AppError(
+        400,
+        'This question has student responses and cannot be permanently deleted. Deactivate it instead.',
+      );
+    }
+
     await prisma.question.delete({ where: { id: existing.id } });
     res.json({ ok: true });
   } catch (err) {
@@ -949,7 +988,7 @@ questionsRouter.post('/import', importUpload.single('file'), async (req: AuthedR
             passageId = cached;
           } else {
             const createdPassage = await prisma.passage.create({
-              data: { schoolId, gradeId, subjectId, title, body },
+              data: { schoolId, gradeId, subjectId, assessmentId, title, body },
             });
             passageId = createdPassage.id;
             passageCache.set(key, passageId);
@@ -967,6 +1006,7 @@ questionsRouter.post('/import', importUpload.single('file'), async (req: AuthedR
             schoolId,
             gradeId,
             subjectId,
+            assessmentId,
             type: built.type,
             content: built.content as object,
             correctAnswer: built.correctAnswer as object | undefined,

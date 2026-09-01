@@ -24,7 +24,7 @@ import { Label } from '@/components/ui/label';
 import { Badge } from '@/components/ui/badge';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Sheet, SheetBody, SheetContent, SheetFooter, SheetHeader, SheetTitle } from '@/components/ui/sheet';
-import { ConfirmDialog } from '@/components/confirm-dialog';
+import { PasswordConfirmDialog } from '@/components/password-confirm-dialog';
 
 type Grade = { id: string; label: string; level: number; isActive: boolean };
 type Subject = { id: string; code: string; name: string; sortOrder: number; isActive: boolean };
@@ -80,6 +80,8 @@ export function SettingsPage() {
   const [subjectForm, setSubjectForm] = useState({ code: '', name: '', sortOrder: 1 });
   const [deactivateGrade, setDeactivateGrade] = useState<Grade | null>(null);
   const [deactivateSubject, setDeactivateSubject] = useState<Subject | null>(null);
+  const [deactivateGradePassword, setDeactivateGradePassword] = useState('');
+  const [deactivateSubjectPassword, setDeactivateSubjectPassword] = useState('');
 
   // Keep local session in sync with server MFA status (fixes stale “Setup” after enable).
   useEffect(() => {
@@ -243,16 +245,20 @@ export function SettingsPage() {
   });
 
   const toggleGrade = useMutation({
-    mutationFn: (g: Grade) =>
-      api(`/api/settings/grades/${g.id}`, {
+    mutationFn: ({ grade, password }: { grade: Grade; password?: string }) =>
+      api(`/api/settings/grades/${grade.id}`, {
         method: 'PATCH',
         token,
-        body: JSON.stringify({ isActive: !g.isActive }),
+        body: JSON.stringify({
+          isActive: !grade.isActive,
+          ...(grade.isActive && password ? { password } : {}),
+        }),
       }),
     onSuccess: () => {
       toast.success('Grade updated');
       qc.invalidateQueries({ queryKey: ['grades'] });
       setDeactivateGrade(null);
+      setDeactivateGradePassword('');
     },
     onError: (e: Error) => toast.error(e.message || 'Update failed'),
   });
@@ -286,16 +292,20 @@ export function SettingsPage() {
   });
 
   const toggleSubject = useMutation({
-    mutationFn: (s: Subject) =>
-      api(`/api/settings/subjects/${s.id}`, {
+    mutationFn: ({ subject, password }: { subject: Subject; password?: string }) =>
+      api(`/api/settings/subjects/${subject.id}`, {
         method: 'PATCH',
         token,
-        body: JSON.stringify({ isActive: !s.isActive }),
+        body: JSON.stringify({
+          isActive: !subject.isActive,
+          ...(subject.isActive && password ? { password } : {}),
+        }),
       }),
     onSuccess: () => {
       toast.success('Subject updated');
       qc.invalidateQueries({ queryKey: ['subjects'] });
       setDeactivateSubject(null);
+      setDeactivateSubjectPassword('');
     },
     onError: (e: Error) => toast.error(e.message || 'Update failed'),
   });
@@ -364,7 +374,11 @@ export function SettingsPage() {
                       <Button
                         size="sm"
                         variant={g.isActive ? 'destructive' : 'secondary'}
-                        onClick={() => (g.isActive ? setDeactivateGrade(g) : toggleGrade.mutate(g))}
+                        onClick={() =>
+                          g.isActive
+                            ? (setDeactivateGradePassword(''), setDeactivateGrade(g))
+                            : toggleGrade.mutate({ grade: g })
+                        }
                       >
                         {g.isActive ? <PowerOff className="h-4 w-4" /> : <Power className="h-4 w-4" />}
                         {g.isActive ? 'Deactivate' : 'Activate'}
@@ -415,7 +429,11 @@ export function SettingsPage() {
                       <Button
                         size="sm"
                         variant={s.isActive ? 'destructive' : 'secondary'}
-                        onClick={() => (s.isActive ? setDeactivateSubject(s) : toggleSubject.mutate(s))}
+                        onClick={() =>
+                          s.isActive
+                            ? (setDeactivateSubjectPassword(''), setDeactivateSubject(s))
+                            : toggleSubject.mutate({ subject: s })
+                        }
                       >
                         {s.isActive ? <PowerOff className="h-4 w-4" /> : <Power className="h-4 w-4" />}
                         {s.isActive ? 'Deactivate' : 'Activate'}
@@ -834,28 +852,46 @@ export function SettingsPage() {
         </SheetContent>
       </Sheet>
 
-      <ConfirmDialog
+      <PasswordConfirmDialog
         open={!!deactivateGrade}
-        onOpenChange={(v) => !v && setDeactivateGrade(null)}
+        onOpenChange={(open) => {
+          if (toggleGrade.isPending) return;
+          if (!open) {
+            setDeactivateGrade(null);
+            setDeactivateGradePassword('');
+          }
+        }}
         title="Deactivate grade?"
         description={`“${deactivateGrade?.label ?? ''}” will be hidden from new student/assessment forms. Existing records stay linked.`}
+        password={deactivateGradePassword}
+        onPasswordChange={setDeactivateGradePassword}
         confirmLabel="Deactivate"
-        variant="destructive"
         loading={toggleGrade.isPending}
         onConfirm={() => {
-          if (deactivateGrade) toggleGrade.mutate(deactivateGrade);
+          if (deactivateGrade) {
+            toggleGrade.mutate({ grade: deactivateGrade, password: deactivateGradePassword });
+          }
         }}
       />
-      <ConfirmDialog
+      <PasswordConfirmDialog
         open={!!deactivateSubject}
-        onOpenChange={(v) => !v && setDeactivateSubject(null)}
+        onOpenChange={(open) => {
+          if (toggleSubject.isPending) return;
+          if (!open) {
+            setDeactivateSubject(null);
+            setDeactivateSubjectPassword('');
+          }
+        }}
         title="Deactivate subject?"
         description={`“${deactivateSubject?.name ?? ''}” will be hidden from new assessment rounds. Existing links remain.`}
+        password={deactivateSubjectPassword}
+        onPasswordChange={setDeactivateSubjectPassword}
         confirmLabel="Deactivate"
-        variant="destructive"
         loading={toggleSubject.isPending}
         onConfirm={() => {
-          if (deactivateSubject) toggleSubject.mutate(deactivateSubject);
+          if (deactivateSubject) {
+            toggleSubject.mutate({ subject: deactivateSubject, password: deactivateSubjectPassword });
+          }
         }}
       />
     </div>

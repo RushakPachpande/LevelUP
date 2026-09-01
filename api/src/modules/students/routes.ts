@@ -1,6 +1,5 @@
 import { Router } from 'express';
 import { z } from 'zod';
-import bcrypt from 'bcryptjs';
 import multer from 'multer';
 import { parse } from 'csv-parse/sync';
 import { stringify } from 'csv-stringify/sync';
@@ -9,6 +8,8 @@ import { prisma } from '../../lib/prisma.js';
 import { AppError } from '../../lib/errors.js';
 import { validateBody } from '../../middleware/validate.js';
 import { AuthedRequest, requireAuth, requireAdmin } from '../../middleware/auth.js';
+import { verifyAdminPassword } from '../../lib/verify-admin-password.js';
+import { excelCellToString } from '../../lib/excel-cell.js';
 
 import { UPLOAD_LIMITS } from '../../lib/upload-limits.js';
 import {
@@ -50,16 +51,6 @@ const bulkIdsSchema = z
   .min(1, 'Select at least one student')
   .max(500, 'You can only update 500 students at a time');
 
-async function verifyAdminPassword(req: AuthedRequest, password: string): Promise<void> {
-  const schoolId = req.auth!.schoolId!;
-  const user = await prisma.user.findFirst({
-    where: { id: req.auth!.sub, schoolId, isActive: true },
-  });
-  if (!user) throw new AppError(401, 'Unauthorized');
-  const passwordOk = await bcrypt.compare(password, user.passwordHash);
-  if (!passwordOk) throw new AppError(403, 'Invalid password');
-}
-
 async function assertStudentIdsInSchool(schoolId: string, ids: string[]): Promise<string[]> {
   const uniqueIds = [...new Set(ids)];
   const found = await prisma.student.findMany({
@@ -83,6 +74,34 @@ async function deleteStudentsWithAttempts(schoolId: string, ids: string[]): Prom
     return deleted.count;
   });
 }
+
+function buildStudentListWhere(
+  schoolId: string,
+  query: { q?: string; gradeId?: string; schoolName?: string },
+) {
+  const q = String(query.q ?? '').trim();
+  const gradeId = query.gradeId ? String(query.gradeId) : undefined;
+  const schoolName = query.schoolName ? String(query.schoolName).trim() : undefined;
+  return {
+    schoolId,
+    ...(gradeId ? { gradeId } : {}),
+    ...(schoolName ? { schoolName } : {}),
+    ...(q
+      ? {
+          OR: [
+            { name: { contains: q, mode: 'insensitive' as const } },
+            { registrationId: { contains: q, mode: 'insensitive' as const } },
+            { email: { contains: q, mode: 'insensitive' as const } },
+          ],
+        }
+      : {}),
+  };
+}
+
+const destructiveActionSchema = z.object({
+  password: z.string().min(1, 'Password is required'),
+  confirm: z.literal(true),
+});
 
 studentsRouter.get('/samples/csv', (_req, res) => {
   const csv = stringify(
@@ -158,25 +177,13 @@ studentsRouter.get('/school-names', async (req: AuthedRequest, res, next) => {
 studentsRouter.get('/', async (req: AuthedRequest, res, next) => {
   try {
     const schoolId = req.auth!.schoolId!;
-    const q = String(req.query.q ?? '').trim();
-    const gradeId = req.query.gradeId ? String(req.query.gradeId) : undefined;
-    const schoolName = req.query.schoolName ? String(req.query.schoolName).trim() : undefined;
     const page = Math.max(1, Number(req.query.page) || 1);
     const limit = Math.min(100, Math.max(1, Number(req.query.limit) || 20));
-    const where = {
-      schoolId,
-      ...(gradeId ? { gradeId } : {}),
-      ...(schoolName ? { schoolName } : {}),
-      ...(q
-        ? {
-            OR: [
-              { name: { contains: q, mode: 'insensitive' as const } },
-              { registrationId: { contains: q, mode: 'insensitive' as const } },
-              { email: { contains: q, mode: 'insensitive' as const } },
-            ],
-          }
-        : {}),
-    };
+    const where = buildStudentListWhere(schoolId, {
+      q: String(req.query.q ?? ''),
+      gradeId: req.query.gradeId ? String(req.query.gradeId) : undefined,
+      schoolName: req.query.schoolName ? String(req.query.schoolName) : undefined,
+    });
     const [total, students] = await Promise.all([
       prisma.student.count({ where }),
       prisma.student.findMany({
@@ -188,6 +195,33 @@ studentsRouter.get('/', async (req: AuthedRequest, res, next) => {
       }),
     ]);
     res.json({ students, total, page, limit });
+  } catch (err) {
+    next(err);
+  }
+});
+
+studentsRouter.get('/ids', async (req: AuthedRequest, res, next) => {
+  try {
+    const schoolId = req.auth!.schoolId!;
+    const where = buildStudentListWhere(schoolId, {
+      q: String(req.query.q ?? ''),
+      gradeId: req.query.gradeId ? String(req.query.gradeId) : undefined,
+      schoolName: req.query.schoolName ? String(req.query.schoolName) : undefined,
+    });
+    const total = await prisma.student.count({ where });
+    const cap = 500;
+    const rows = await prisma.student.findMany({
+      where,
+      select: { id: true },
+      orderBy: { name: 'asc' },
+      take: cap,
+    });
+    res.json({
+      ids: rows.map((r) => r.id),
+      total,
+      capped: total > cap,
+      cap,
+    });
   } catch (err) {
     next(err);
   }
@@ -288,24 +322,35 @@ studentsRouter.post('/bulk-remove', validateBody(bulkRemoveSchema), async (req: 
   }
 });
 
-studentsRouter.patch('/:id', validateBody(studentSchema.partial()), async (req: AuthedRequest, res, next) => {
+const studentPatchSchema = studentSchema.partial().extend({
+  password: z.string().optional(),
+});
+
+studentsRouter.patch('/:id', validateBody(studentPatchSchema), async (req: AuthedRequest, res, next) => {
   try {
     const schoolId = req.auth!.schoolId!;
     const existing = await prisma.student.findFirst({ where: { id: req.params.id, schoolId } });
     if (!existing) throw new AppError(404, 'Student not found');
-    const body = req.body as Partial<z.infer<typeof studentSchema>>;
+    const body = req.body as z.infer<typeof studentPatchSchema>;
+    if (body.isActive === false && existing.isActive) {
+      if (!body.password) throw new AppError(400, 'Password is required to deactivate a student');
+      await verifyAdminPassword(req, body.password);
+    }
+    const { password: _password, ...patchFields } = body;
     const student = await prisma.student.update({
       where: { id: existing.id },
       data: {
-        ...(body.registrationId !== undefined
-          ? { registrationId: normalizeRegistrationId(body.registrationId) }
+        ...(patchFields.registrationId !== undefined
+          ? { registrationId: normalizeRegistrationId(patchFields.registrationId) }
           : {}),
-        ...(body.name !== undefined ? { name: body.name.trim() } : {}),
-        ...(body.email !== undefined ? { email: body.email } : {}),
-        ...(body.phone !== undefined ? { phone: body.phone } : {}),
-        ...(body.schoolName !== undefined ? { schoolName: normalizeSchoolName(body.schoolName) } : {}),
-        ...(body.gradeId !== undefined ? { gradeId: body.gradeId } : {}),
-        ...(body.isActive !== undefined ? { isActive: body.isActive } : {}),
+        ...(patchFields.name !== undefined ? { name: patchFields.name.trim() } : {}),
+        ...(patchFields.email !== undefined ? { email: patchFields.email } : {}),
+        ...(patchFields.phone !== undefined ? { phone: patchFields.phone } : {}),
+        ...(patchFields.schoolName !== undefined
+          ? { schoolName: normalizeSchoolName(patchFields.schoolName) }
+          : {}),
+        ...(patchFields.gradeId !== undefined ? { gradeId: patchFields.gradeId } : {}),
+        ...(patchFields.isActive !== undefined ? { isActive: patchFields.isActive } : {}),
       },
       include: { grade: true },
     });
@@ -315,11 +360,15 @@ studentsRouter.patch('/:id', validateBody(studentSchema.partial()), async (req: 
   }
 });
 
-studentsRouter.delete('/:id', async (req: AuthedRequest, res, next) => {
+studentsRouter.delete(
+  '/:id',
+  validateBody(destructiveActionSchema),
+  async (req: AuthedRequest, res, next) => {
   try {
     const schoolId = req.auth!.schoolId!;
     const existing = await prisma.student.findFirst({ where: { id: req.params.id, schoolId } });
     if (!existing) throw new AppError(404, 'Student not found');
+    await verifyAdminPassword(req, req.body.password);
     await deleteStudentsWithAttempts(schoolId, [existing.id]);
     res.json({ ok: true });
   } catch (err) {
@@ -363,13 +412,13 @@ studentsRouter.post('/import', upload.single('file'), async (req: AuthedRequest,
       ws.eachRow((row, rowNumber) => {
         if (rowNumber === 1) {
           row.eachCell((cell, col) => {
-            header[col] = String(cell.value);
+            header[col] = excelCellToString(cell.value);
           });
           return;
         }
         const obj: Record<string, string> = {};
         row.eachCell((cell, col) => {
-          obj[header[col]] = String(cell.value ?? '');
+          obj[header[col]] = excelCellToString(cell.value);
         });
         rows.push({
           registrationId: obj.registrationId,

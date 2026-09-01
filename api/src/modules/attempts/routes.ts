@@ -19,6 +19,8 @@ import {
   shuffle,
 } from '../../lib/attempt-lifecycle.js';
 import { selectAttemptQuestions } from '../../lib/select-attempt-questions.js';
+import { attemptQuestionWhere } from '../../lib/question-scope.js';
+import { isAnswerProvided } from '../../lib/answer-validation.js';
 import {
   attemptToSimpleState,
   getActiveAssessmentForStudent,
@@ -271,12 +273,12 @@ attemptsRouter.post(
         throw new AppError(403, 'Assessment grade mismatch');
       }
       let questions = await prisma.question.findMany({
-        where: {
+        where: attemptQuestionWhere({
           schoolId: student.schoolId,
           gradeId: student.gradeId,
           subjectId: req.body.subjectId,
-          status: 'active',
-        },
+          assessmentId: assessment.id,
+        }),
         orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
       });
       if (questions.length === 0) {
@@ -435,6 +437,9 @@ attemptsRouter.get('/:attemptId/current', requireAuth, requireStudent, async (re
         ).map((q) => q.id)
       : [];
     const orderedSiblings = attempt.questionOrder.filter((id) => siblingIds.includes(id));
+    const existingResponse = await prisma.attemptResponse.findUnique({
+      where: { attemptId_questionId: { attemptId: attempt.id, questionId } },
+    });
     res.json({
       attempt: {
         id: attempt.id,
@@ -447,12 +452,15 @@ attemptsRouter.get('/:attemptId/current', requireAuth, requireStudent, async (re
         warningMinutes: attempt.assessment.warningMinutes,
         startedAt: attempt.startedAt,
         remainingMs,
+        allowPrevious: attempt.assessment.allowPrevious,
       },
       question: {
         id: question.id,
         type: question.type,
         content: stripCorrect(question.content, optionOrders[question.id]),
       },
+      existingAnswer: existingResponse?.answer ?? null,
+      hasExistingAnswer: !!existingResponse,
       passage: question.passage
         ? { id: question.passage.id, title: question.passage.title, body: question.passage.body }
         : undefined,
@@ -464,6 +472,31 @@ attemptsRouter.get('/:attemptId/current', requireAuth, requireStudent, async (re
         : undefined,
       serverNow: new Date().toISOString(),
     });
+  } catch (err) {
+    next(err);
+  }
+});
+
+attemptsRouter.post('/:attemptId/previous', requireAuth, requireStudent, async (req: AuthedRequest, res, next) => {
+  try {
+    const attempt = await prisma.subjectAttempt.findFirst({
+      where: { id: req.params.attemptId, studentId: req.auth!.sub },
+      include: { assessment: true },
+    });
+    if (!attempt || attempt.status !== 'in_progress') {
+      throw new AppError(400, 'Attempt not active');
+    }
+    if (!attempt.assessment.allowPrevious) {
+      throw new AppError(400, 'Previous question navigation is not allowed for this assessment');
+    }
+    if (attempt.currentIndex <= 0) {
+      throw new AppError(400, 'Already at the first question');
+    }
+    await prisma.subjectAttempt.update({
+      where: { id: attempt.id },
+      data: { currentIndex: attempt.currentIndex - 1 },
+    });
+    res.json({ ok: true, currentIndex: attempt.currentIndex - 1 });
   } catch (err) {
     next(err);
   }
@@ -502,10 +535,16 @@ attemptsRouter.post(
       const question = await prisma.question.findUnique({ where: { id: questionId } });
       if (!question) throw new AppError(500, 'Question missing');
 
+      if (!isAnswerProvided(question.type, req.body.answer)) {
+        throw new AppError(400, 'Answer required');
+      }
+
       const existing = await prisma.attemptResponse.findUnique({
         where: { attemptId_questionId: { attemptId: attempt.id, questionId } },
       });
-      if (existing) throw new AppError(400, 'Already answered');
+      if (existing && !attempt.assessment.allowPrevious) {
+        throw new AppError(400, 'Already answered');
+      }
 
       let { isCorrect, needsReview } = scoreObjective(question.type, question.correctAnswer, req.body.answer);
       let aiFeedback: string | null = null;
@@ -542,21 +581,32 @@ attemptsRouter.post(
         }
       }
 
-      await prisma.attemptResponse.create({
-        data: {
-          attemptId: attempt.id,
-          questionId,
-          answer: req.body.answer as object,
-          isCorrect,
-          needsReview,
-          aiFeedback,
-          timeSpentMs: req.body.timeSpentMs,
-          browser: req.body.browser,
-          device: req.body.device,
-          networkState: req.body.networkState,
-          ipAddress: req.ip,
-        },
-      });
+      const responseData = {
+        answer: req.body.answer as object,
+        isCorrect,
+        needsReview,
+        aiFeedback,
+        timeSpentMs: req.body.timeSpentMs,
+        browser: req.body.browser,
+        device: req.body.device,
+        networkState: req.body.networkState,
+        ipAddress: req.ip,
+      };
+
+      if (existing) {
+        await prisma.attemptResponse.update({
+          where: { attemptId_questionId: { attemptId: attempt.id, questionId } },
+          data: responseData,
+        });
+      } else {
+        await prisma.attemptResponse.create({
+          data: {
+            attemptId: attempt.id,
+            questionId,
+            ...responseData,
+          },
+        });
+      }
 
       const nextIndex = attempt.currentIndex + 1;
       const finished = nextIndex >= attempt.questionOrder.length;

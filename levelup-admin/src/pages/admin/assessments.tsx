@@ -44,6 +44,7 @@ type Assessment = {
   passingScore: number;
   shuffleQuestions: boolean;
   shuffleOptions: boolean;
+  allowPrevious?: boolean;
   instructions?: string | null;
   startsAt?: string | null;
   endsAt?: string | null;
@@ -62,6 +63,7 @@ type FormState = {
   shuffleQuestions: boolean;
   shuffleOptions: boolean;
   showScoresToStudent: boolean;
+  allowPrevious: boolean;
   instructions: string;
   startsAt: string;
   endsAt: string;
@@ -78,6 +80,7 @@ const emptyForm: FormState = {
   shuffleQuestions: true,
   shuffleOptions: true,
   showScoresToStudent: false,
+  allowPrevious: false,
   instructions: '',
   startsAt: '',
   endsAt: '',
@@ -194,6 +197,7 @@ export function AssessmentsPage() {
         shuffleQuestions: a.shuffleQuestions,
         shuffleOptions: a.shuffleOptions,
         showScoresToStudent: a.showScoresToStudent,
+        allowPrevious: a.allowPrevious ?? false,
         instructions: a.instructions ?? '',
         startsAt: a.startsAt ?? '',
         endsAt: a.endsAt ?? '',
@@ -217,6 +221,7 @@ export function AssessmentsPage() {
         shuffleQuestions: form.shuffleQuestions,
         shuffleOptions: form.shuffleOptions,
         showScoresToStudent: form.showScoresToStudent,
+        allowPrevious: form.allowPrevious,
         instructions: form.instructions || null,
         startsAt: form.startsAt ? new Date(form.startsAt).toISOString() : null,
         endsAt: form.endsAt ? new Date(form.endsAt).toISOString() : null,
@@ -620,6 +625,7 @@ export function AssessmentsPage() {
                     ['shuffleQuestions', 'Shuffle questions'],
                     ['shuffleOptions', 'Shuffle options'],
                     ['showScoresToStudent', 'Show results to students'],
+                    ['allowPrevious', 'Allow previous question'],
                   ] as const
                 ).map(([key, label]) => (
                   <label

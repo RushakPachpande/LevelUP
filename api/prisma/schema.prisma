@@ -221,21 +221,24 @@ model Student {
 }
 
 model Passage {
-  id        String   @id @default(uuid())
-  schoolId  String   @map("school_id")
-  gradeId   String   @map("grade_id")
-  subjectId String   @map("subject_id")
-  title     String?
-  body      String
-  createdAt DateTime @default(now()) @map("created_at")
-  updatedAt DateTime @updatedAt @map("updated_at")
+  id           String   @id @default(uuid())
+  schoolId     String   @map("school_id")
+  gradeId      String   @map("grade_id")
+  subjectId    String   @map("subject_id")
+  assessmentId String?  @map("assessment_id")
+  title        String?
+  body         String
+  createdAt    DateTime @default(now()) @map("created_at")
+  updatedAt    DateTime @updatedAt @map("updated_at")
 
-  school    School     @relation(fields: [schoolId], references: [id])
-  grade     Grade      @relation(fields: [gradeId], references: [id])
-  subject   Subject    @relation(fields: [subjectId], references: [id])
-  questions Question[]
+  school     School      @relation(fields: [schoolId], references: [id])
+  grade      Grade       @relation(fields: [gradeId], references: [id])
+  subject    Subject     @relation(fields: [subjectId], references: [id])
+  assessment Assessment? @relation(fields: [assessmentId], references: [id])
+  questions  Question[]
 
   @@index([schoolId, gradeId, subjectId])
+  @@index([schoolId, assessmentId, gradeId, subjectId])
   @@map("passages")
 }
 
@@ -244,6 +247,7 @@ model Question {
   schoolId      String         @map("school_id")
   gradeId       String         @map("grade_id")
   subjectId     String         @map("subject_id")
+  assessmentId  String?        @map("assessment_id")
   type          QuestionType
   content       Json
   correctAnswer Json?          @map("correct_answer")
@@ -256,13 +260,15 @@ model Question {
   passageId     String?        @map("passage_id")
   sortOrder     Int            @default(0) @map("sort_order")
 
-  school    School            @relation(fields: [schoolId], references: [id])
-  grade     Grade             @relation(fields: [gradeId], references: [id])
-  subject   Subject           @relation(fields: [subjectId], references: [id])
-  passage   Passage?          @relation(fields: [passageId], references: [id])
-  responses AttemptResponse[]
+  school     School            @relation(fields: [schoolId], references: [id])
+  grade      Grade             @relation(fields: [gradeId], references: [id])
+  subject    Subject           @relation(fields: [subjectId], references: [id])
+  assessment Assessment?       @relation(fields: [assessmentId], references: [id])
+  passage    Passage?          @relation(fields: [passageId], references: [id])
+  responses  AttemptResponse[]
 
   @@index([schoolId, gradeId, subjectId, status])
+  @@index([schoolId, assessmentId, gradeId, subjectId, status])
   @@index([passageId])
   @@map("questions")
 }
@@ -279,6 +285,7 @@ model Assessment {
   shuffleOptions       Boolean          @default(true) @map("shuffle_options")
   passingScore         Float            @default(40) @map("passing_score")
   showScoresToStudent  Boolean          @default(false) @map("show_scores_to_student")
+  allowPrevious        Boolean          @default(false) @map("allow_previous")
   instructions         String?
   status               AssessmentStatus @default(draft)
   startsAt             DateTime?        @map("starts_at")
@@ -286,10 +293,12 @@ model Assessment {
   createdAt            DateTime         @default(now()) @map("created_at")
   updatedAt            DateTime         @updatedAt @map("updated_at")
 
-  school   School              @relation(fields: [schoolId], references: [id])
-  grade    Grade               @relation(fields: [gradeId], references: [id])
-  subjects AssessmentSubject[]
-  attempts SubjectAttempt[]
+  school    School              @relation(fields: [schoolId], references: [id])
+  grade     Grade               @relation(fields: [gradeId], references: [id])
+  subjects  AssessmentSubject[]
+  attempts  SubjectAttempt[]
+  questions Question[]
+  passages  Passage[]
 
   @@index([schoolId, gradeId, status])
   @@map("assessments")

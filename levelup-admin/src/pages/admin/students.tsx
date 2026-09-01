@@ -26,6 +26,8 @@ import { PageHeader } from '@/components/admin/page-header';
 import { AdminPagination } from '@/components/admin/pagination';
 import { DataTable, RetryBlock, type Column } from '@/components/admin/data-table';
 import { ConfirmDialog } from '@/components/confirm-dialog';
+import { PasswordConfirmDialog } from '@/components/password-confirm-dialog';
+import { ManualAdminPasswordInput } from '@/components/manual-admin-password-input';
 import { Avatar } from '@/components/ui/avatar';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -118,8 +120,12 @@ export function StudentsPage() {
   const [importing, setImporting] = useState(false);
   const [sampleDownload, setSampleDownload] = useState<'csv' | 'xlsx' | null>(null);
   const [deactivateTarget, setDeactivateTarget] = useState<Student | null>(null);
+  const [deactivatePassword, setDeactivatePassword] = useState('');
+  const [deleteTarget, setDeleteTarget] = useState<Student | null>(null);
+  const [deletePassword, setDeletePassword] = useState('');
 
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
+  const [selectionMode, setSelectionMode] = useState<'none' | 'page' | 'all'>('none');
   const [bulkEditOpen, setBulkEditOpen] = useState(false);
   const [bulkRemoveOpen, setBulkRemoveOpen] = useState(false);
   const [bulkPassword, setBulkPassword] = useState('');
@@ -132,10 +138,6 @@ export function StudentsPage() {
   useEffect(() => {
     setPage(1);
   }, [searchQ]);
-
-  useEffect(() => {
-    setSelectedIds(new Set());
-  }, [searchQ, gradeFilter, schoolFilter, page, limit]);
 
   const grades = useQuery({
     queryKey: ['grades'],
@@ -223,18 +225,40 @@ export function StudentsPage() {
   });
 
   const toggleMut = useMutation({
-    mutationFn: (s: Student) =>
-      api(`/api/students/${s.id}`, {
+    mutationFn: ({ student, password }: { student: Student; password?: string }) =>
+      api(`/api/students/${student.id}`, {
         method: 'PATCH',
         token,
-        body: JSON.stringify({ isActive: !s.isActive }),
+        body: JSON.stringify({
+          isActive: !student.isActive,
+          ...(student.isActive && password ? { password } : {}),
+        }),
       }),
-    onSuccess: (_, s) => {
-      toast.success(s.isActive ? 'Student deactivated' : 'Student activated');
+    onSuccess: (_, { student }) => {
+      toast.success(student.isActive ? 'Student deactivated' : 'Student activated');
       qc.invalidateQueries({ queryKey: ['students'] });
       setDeactivateTarget(null);
+      setDeactivatePassword('');
     },
     onError: (e: Error) => toast.error(e.message || 'Update failed'),
+  });
+
+  const deleteMut = useMutation({
+    mutationFn: () =>
+      api(`/api/students/${deleteTarget!.id}`, {
+        method: 'DELETE',
+        token,
+        body: JSON.stringify({ password: deletePassword, confirm: true }),
+      }),
+    onSuccess: () => {
+      toast.success('Student permanently deleted');
+      qc.invalidateQueries({ queryKey: ['students'] });
+      qc.invalidateQueries({ queryKey: ['student-school-names'] });
+      setDeleteTarget(null);
+      setDeletePassword('');
+      clearSelection();
+    },
+    onError: (e: Error) => toast.error(e.message || 'Delete failed'),
   });
 
   const pageStudents = students.data?.students ?? [];
@@ -242,12 +266,20 @@ export function StudentsPage() {
   const pageIds = useMemo(() => pageStudents.map((s) => s.id), [pageStudents]);
   const allPageSelected = pageIds.length > 0 && pageIds.every((id) => selectedIds.has(id));
   const somePageSelected = pageIds.some((id) => selectedIds.has(id));
+  const isManualPartial = selectionMode === 'none' && selectedCount > 0 && !allPageSelected;
+  const headerChecked = selectionMode === 'all' || (selectionMode === 'page' && allPageSelected);
+  const headerIndeterminate =
+    isManualPartial ||
+    (selectionMode === 'page' && somePageSelected && !allPageSelected) ||
+    (selectionMode === 'none' && somePageSelected && !allPageSelected);
 
   function clearSelection() {
     setSelectedIds(new Set());
+    setSelectionMode('none');
   }
 
   function toggleRow(id: string) {
+    setSelectionMode('none');
     setSelectedIds((prev) => {
       const next = new Set(prev);
       if (next.has(id)) next.delete(id);
@@ -256,16 +288,33 @@ export function StudentsPage() {
     });
   }
 
-  function togglePage() {
-    setSelectedIds((prev) => {
-      const next = new Set(prev);
-      if (allPageSelected) {
-        for (const id of pageIds) next.delete(id);
-      } else {
-        for (const id of pageIds) next.add(id);
-      }
-      return next;
-    });
+  async function selectAllMatching() {
+    const params = new URLSearchParams();
+    if (searchQ) params.set('q', searchQ);
+    if (gradeFilter !== 'all') params.set('gradeId', gradeFilter);
+    if (schoolFilter !== 'all') params.set('schoolName', schoolFilter);
+    const res = await api<{ ids: string[]; total: number; capped: boolean; cap: number }>(
+      `/api/students/ids?${params}`,
+      { token },
+    );
+    if (res.capped) {
+      toast.error(`Only the first ${res.cap} students can be selected at once. Narrow your filters.`);
+    }
+    setSelectedIds(new Set(res.ids));
+    setSelectionMode('all');
+  }
+
+  function toggleHeaderCheckbox() {
+    if (selectionMode === 'all') {
+      clearSelection();
+      return;
+    }
+    if (selectionMode === 'page' && allPageSelected) {
+      void selectAllMatching().catch((e: Error) => toast.error(e.message || 'Could not select all'));
+      return;
+    }
+    setSelectedIds(new Set(pageIds));
+    setSelectionMode('page');
   }
 
   function resetBulkEditForm() {
@@ -282,11 +331,27 @@ export function StudentsPage() {
   }
 
   function openBulkEdit() {
+    if (selectionMode === 'all' && (students.data?.total ?? 0) > 500) {
+      toast.error('Too many students match (max 500). Narrow your filters.');
+      return;
+    }
+    if (selectedCount > 500) {
+      toast.error('You can only update 500 students at a time.');
+      return;
+    }
     resetBulkEditForm();
     setBulkEditOpen(true);
   }
 
   function openBulkRemove() {
+    if (selectionMode === 'all' && (students.data?.total ?? 0) > 500) {
+      toast.error('Too many students match (max 500). Narrow your filters.');
+      return;
+    }
+    if (selectedCount > 500) {
+      toast.error('You can only remove 500 students at a time.');
+      return;
+    }
     resetBulkRemoveForm();
     setBulkRemoveOpen(true);
   }
@@ -424,12 +489,12 @@ export function StudentsPage() {
           <input
             type="checkbox"
             className="size-4 rounded border-border"
-            checked={allPageSelected}
+            checked={headerChecked}
             ref={(el) => {
-              if (el) el.indeterminate = somePageSelected && !allPageSelected;
+              if (el) el.indeterminate = headerIndeterminate;
             }}
-            onChange={togglePage}
-            aria-label="Select all on this page"
+            onChange={toggleHeaderCheckbox}
+            aria-label="Select students"
           />
         ),
         className: 'w-10',
@@ -519,16 +584,33 @@ export function StudentsPage() {
             <Button
               size="sm"
               variant={s.isActive ? 'destructive' : 'secondary'}
-              onClick={() => (s.isActive ? setDeactivateTarget(s) : toggleMut.mutate(s))}
+              onClick={() =>
+                s.isActive
+                  ? (setDeactivatePassword(''), setDeactivateTarget(s))
+                  : toggleMut.mutate({ student: s })
+              }
             >
               {s.isActive ? <UserX className="h-4 w-4" /> : <UserCog className="h-4 w-4" />}
               <span className="hidden sm:inline">{s.isActive ? 'Deactivate' : 'Activate'}</span>
             </Button>
+            {s.isActive ? (
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => {
+                  setDeletePassword('');
+                  setDeleteTarget(s);
+                }}
+              >
+                <Trash2 className="h-4 w-4" />
+                <span className="hidden sm:inline">Delete</span>
+              </Button>
+            ) : null}
           </div>
         ),
       },
     ],
-    [selectedIds, allPageSelected, somePageSelected, toggleMut],
+    [selectedIds, headerChecked, headerIndeterminate, toggleMut],
   );
 
   function onCreate(e: FormEvent) {
@@ -688,8 +770,12 @@ export function StudentsPage() {
         <div className="mb-4 flex flex-col gap-3 rounded-xl border border-border bg-muted/40 px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
           <p className="text-sm font-medium">
             {selectedCount.toLocaleString()} selected
-            {somePageSelected && !allPageSelected ? (
-              <span className="font-normal text-muted-foreground"> · partial page</span>
+            {selectionMode === 'all' ? (
+              <span className="font-normal text-muted-foreground"> · all matching filters</span>
+            ) : selectionMode === 'page' && allPageSelected ? (
+              <span className="font-normal text-muted-foreground"> · this page</span>
+            ) : isManualPartial || headerIndeterminate ? (
+              <span className="font-normal text-muted-foreground"> · partial</span>
             ) : null}
           </p>
           <div className="flex flex-wrap gap-2">
@@ -978,17 +1064,42 @@ export function StudentsPage() {
         </SheetContent>
       </Sheet>
 
-      <ConfirmDialog
+      <PasswordConfirmDialog
         open={!!deactivateTarget}
-        onOpenChange={(v) => !v && setDeactivateTarget(null)}
+        onOpenChange={(open) => {
+          if (toggleMut.isPending) return;
+          if (!open) {
+            setDeactivateTarget(null);
+            setDeactivatePassword('');
+          }
+        }}
         title="Deactivate student?"
         description={`“${deactivateTarget?.name ?? ''}” (${deactivateTarget?.registrationId ?? ''}) will no longer be able to sign in.`}
+        password={deactivatePassword}
+        onPasswordChange={setDeactivatePassword}
         confirmLabel="Deactivate"
-        variant="destructive"
         loading={toggleMut.isPending}
         onConfirm={() => {
-          if (deactivateTarget) toggleMut.mutate(deactivateTarget);
+          if (deactivateTarget) toggleMut.mutate({ student: deactivateTarget, password: deactivatePassword });
         }}
+      />
+
+      <PasswordConfirmDialog
+        open={!!deleteTarget}
+        onOpenChange={(open) => {
+          if (deleteMut.isPending) return;
+          if (!open) {
+            setDeleteTarget(null);
+            setDeletePassword('');
+          }
+        }}
+        title="Permanently delete student?"
+        description={`“${deleteTarget?.name ?? ''}” and all attempt records will be removed. This cannot be undone.`}
+        password={deletePassword}
+        onPasswordChange={setDeletePassword}
+        confirmLabel="Delete permanently"
+        loading={deleteMut.isPending}
+        onConfirm={() => deleteMut.mutate()}
       />
 
       <AlertDialog
@@ -1072,14 +1183,11 @@ export function StudentsPage() {
             </div>
             <div className="flex flex-col gap-2">
               <Label htmlFor="bulk-edit-password">Admin password</Label>
-              <Input
+              <ManualAdminPasswordInput
                 id="bulk-edit-password"
-                type="password"
-                name="bulk-edit-confirm-x"
-                autoComplete="new-password"
                 value={bulkPassword}
                 disabled={bulkUpdateMut.isPending}
-                onChange={(e) => setBulkPassword(e.target.value)}
+                onChange={setBulkPassword}
                 onKeyDown={(e) => {
                   if (
                     e.key === 'Enter' &&
@@ -1155,14 +1263,11 @@ export function StudentsPage() {
             </div>
             <div className="flex flex-col gap-2">
               <Label htmlFor="bulk-remove-password">Admin password</Label>
-              <Input
+              <ManualAdminPasswordInput
                 id="bulk-remove-password"
-                type="password"
-                name="bulk-remove-confirm-x"
-                autoComplete="new-password"
                 value={bulkPassword}
                 disabled={bulkRemoveMut.isPending}
-                onChange={(e) => setBulkPassword(e.target.value)}
+                onChange={setBulkPassword}
                 onKeyDown={(e) => {
                   if (e.key === 'Enter' && bulkPassword.trim() && !bulkRemoveMut.isPending) {
                     e.preventDefault();
