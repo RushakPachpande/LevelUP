@@ -26,6 +26,7 @@ import { PageHeader } from '@/components/admin/page-header';
 import { AdminPagination } from '@/components/admin/pagination';
 import { DataTable, RetryBlock, type Column } from '@/components/admin/data-table';
 import { ConfirmDialog } from '@/components/confirm-dialog';
+import { PasswordConfirmDialog } from '@/components/password-confirm-dialog';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -187,6 +188,8 @@ export function QuestionsPage() {
   const [importResult, setImportResult] = useState<ImportResult | null>(null);
   const [uploading, setUploading] = useState(false);
   const [sampleConfirmOpen, setSampleConfirmOpen] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState<Question | null>(null);
+  const [deletePassword, setDeletePassword] = useState('');
 
   const nested = !!assessmentId && !!subjectId;
 
@@ -220,18 +223,19 @@ export function QuestionsPage() {
   const subjectCode = round?.subject.code ?? '';
 
   const questions = useQuery({
-    queryKey: ['questions', gradeId, subjectId, searchQ, page, limit],
+    queryKey: ['questions', assessmentId, gradeId, subjectId, searchQ, page, limit],
     enabled: !!token && nested && !!gradeId && !!subjectId,
     placeholderData: keepPreviousData,
     queryFn: () => {
       const params = new URLSearchParams({
         gradeId,
         subjectId: subjectId!,
+        assessmentId: assessmentId!,
         page: String(page),
         limit: String(limit),
       });
       if (searchQ) params.set('q', searchQ);
-      return api<{ questions: Question[]; total: number; page: number; limit: number }>(
+      return api<{ questions: Question[]; total: number; page: number; limit: number; legacyCount?: number }>(
         `/api/questions?${params}`,
         { token },
       );
@@ -239,13 +243,29 @@ export function QuestionsPage() {
   });
 
   const passages = useQuery({
-    queryKey: ['passages', gradeId, subjectId],
+    queryKey: ['passages', assessmentId, gradeId, subjectId],
     enabled: !!token && nested && !!gradeId && !!subjectId && form.type === 'comprehension_mcq' && open,
     queryFn: () =>
       api<{ passages: { id: string; title: string | null; body: string; _count: { questions: number } }[] }>(
-        `/api/questions/passages?gradeId=${gradeId}&subjectId=${subjectId}`,
+        `/api/questions/passages?gradeId=${gradeId}&subjectId=${subjectId}&assessmentId=${assessmentId}`,
         { token },
       ),
+  });
+
+  const deleteMut = useMutation({
+    mutationFn: () =>
+      api(`/api/questions/${deleteTarget!.id}`, {
+        method: 'DELETE',
+        token,
+        body: JSON.stringify({ password: deletePassword, confirm: true }),
+      }),
+    onSuccess: () => {
+      toast.success('Question deleted');
+      qc.invalidateQueries({ queryKey: ['questions', assessmentId, gradeId, subjectId] });
+      setDeleteTarget(null);
+      setDeletePassword('');
+    },
+    onError: (e: Error) => toast.error(e.message || 'Delete failed'),
   });
 
   const choiceTypes = ['single_mcq', 'multiple_mcq', 'true_false', 'image_mcq', 'image_selection', 'comprehension_mcq'];
@@ -337,8 +357,8 @@ export function QuestionsPage() {
     },
     onSuccess: () => {
       toast.success(editingId ? 'Question updated' : 'Question added');
-      qc.invalidateQueries({ queryKey: ['questions', gradeId, subjectId] });
-      qc.invalidateQueries({ queryKey: ['passages', gradeId, subjectId] });
+      qc.invalidateQueries({ queryKey: ['questions', assessmentId, gradeId, subjectId] });
+      qc.invalidateQueries({ queryKey: ['passages', assessmentId, gradeId, subjectId] });
       setOpen(false);
       setEditingId(null);
       setForm(emptyForm());
@@ -440,7 +460,7 @@ export function QuestionsPage() {
           created,
         });
       }
-      qc.invalidateQueries({ queryKey: ['questions', gradeId, subjectId] });
+      qc.invalidateQueries({ queryKey: ['questions', assessmentId, gradeId, subjectId] });
     } catch (e) {
       openImportResult({
         kind: 'error',
@@ -595,15 +615,30 @@ export function QuestionsPage() {
         key: 'actions',
         header: '',
         cell: (row) => (
-          <Button size="sm" variant="outline" onClick={() => openEdit(row)}>
-            <Pencil className="h-3.5 w-3.5" />
-            Edit
-          </Button>
+          <div className="flex flex-wrap gap-2">
+            <Button size="sm" variant="outline" onClick={() => openEdit(row)}>
+              <Pencil className="h-3.5 w-3.5" />
+              Edit
+            </Button>
+            <Button
+              size="sm"
+              variant="destructive"
+              onClick={() => {
+                setDeletePassword('');
+                setDeleteTarget(row);
+              }}
+            >
+              <Trash2 className="h-3.5 w-3.5" />
+              Delete
+            </Button>
+          </div>
         ),
       },
     ],
     [],
   );
+
+  const legacyCount = questions.data?.legacyCount ?? 0;
 
   if (!nested) return <Navigate to="/admin/assessments" replace />;
 
@@ -639,6 +674,16 @@ export function QuestionsPage() {
           </Link>
         </Button>
       </div>
+
+      {legacyCount > 0 ? (
+        <div className="mb-4 flex items-start gap-2 rounded-lg border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-sm text-amber-950 dark:text-amber-100">
+          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+          <p>
+            {legacyCount} question{legacyCount === 1 ? '' : 's'} here {legacyCount === 1 ? 'is' : 'are'} still shared
+            across assessments with the same grade and subject. Re-import per assessment to isolate them.
+          </p>
+        </div>
+      ) : null}
 
       <PageHeader
         title={`${subjectName} questions`}
@@ -933,7 +978,7 @@ export function QuestionsPage() {
                   <Textarea
                     required={!form.useExistingPassage}
                     className="min-h-32"
-                    placeholder="Passage students will read (up to 1000 words)"
+                    placeholder="Passage students will read"
                     value={form.passageBody}
                     onChange={(e) => setForm({ ...form, passageBody: e.target.value })}
                   />
@@ -1127,6 +1172,31 @@ export function QuestionsPage() {
           </form>
         </SheetContent>
       </Sheet>
+
+      <PasswordConfirmDialog
+        open={!!deleteTarget}
+        onOpenChange={(open) => {
+          if (deleteMut.isPending) return;
+          if (!open) {
+            setDeleteTarget(null);
+            setDeletePassword('');
+          }
+        }}
+        title="Delete question?"
+        description={
+          <>
+            <p>This permanently removes the question. Enter your admin password to confirm.</p>
+            {deleteTarget ? (
+              <p className="font-medium">{String(deleteTarget.content.text ?? '').slice(0, 120)}</p>
+            ) : null}
+          </>
+        }
+        password={deletePassword}
+        onPasswordChange={setDeletePassword}
+        confirmLabel="Delete"
+        loading={deleteMut.isPending}
+        onConfirm={() => deleteMut.mutate()}
+      />
 
       <ConfirmDialog
         open={sampleConfirmOpen}

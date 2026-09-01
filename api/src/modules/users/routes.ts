@@ -6,6 +6,7 @@ import { prisma } from '../../lib/prisma.js';
 import { AppError } from '../../lib/errors.js';
 import { validateBody } from '../../middleware/validate.js';
 import { AuthedRequest, requireAuth, requireAdmin, requireStaff } from '../../middleware/auth.js';
+import { verifyAdminPassword } from '../../lib/verify-admin-password.js';
 import { getDefaultSchoolId } from '../../lib/default-school.js';
 import { keyFromUploadUrl, storage } from '../../lib/storage.js';
 import { UPLOAD_LIMITS } from '../../lib/upload-limits.js';
@@ -51,6 +52,7 @@ const patchSchema = z.object({
   email: z.string().email().optional(),
   isActive: z.boolean().optional(),
   role: staffRoleSchema.optional(),
+  password: z.string().optional(),
 });
 
 const resetPasswordSchema = z.object({
@@ -173,6 +175,10 @@ usersRouter.patch('/:id', requireAdmin, validateBody(patchSchema), async (req: A
 
     if (data.isActive === false && existing.id === req.auth!.sub) {
       throw new AppError(400, 'You cannot deactivate your own account');
+    }
+    if (data.isActive === false && existing.isActive) {
+      if (!data.password) throw new AppError(400, 'Password is required to deactivate a user');
+      await verifyAdminPassword(req, data.password);
     }
 
     let email: string | undefined;

@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowLeft, FileQuestion, Loader2, Power, PowerOff } from 'lucide-react';
+import { ArrowLeft, FileQuestion, Loader2, Power, PowerOff, Trash2 } from 'lucide-react';
 import { toast } from 'sonner';
 import { api } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
@@ -13,6 +13,7 @@ import { Badge } from '@/components/ui/badge';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Skeleton } from '@/components/ui/skeleton';
 import { ConfirmDialog } from '@/components/confirm-dialog';
+import { PasswordConfirmDialog } from '@/components/password-confirm-dialog';
 
 type Assessment = {
   id: string;
@@ -22,6 +23,7 @@ type Assessment = {
   questionsPerSubject: number;
   passingScore: number;
   showScoresToStudent: boolean;
+  allowPrevious?: boolean;
   instructions?: string | null;
   gradeId: string;
   grade: { id: string; label: string };
@@ -41,6 +43,8 @@ export function AssessmentDetailPage() {
   });
 
   const [statusConfirm, setStatusConfirm] = useState<'publish' | 'close' | null>(null);
+  const [deleteOpen, setDeleteOpen] = useState(false);
+  const [deletePassword, setDeletePassword] = useState('');
 
   const statusMut = useMutation({
     mutationFn: (action: 'publish' | 'close') =>
@@ -52,6 +56,21 @@ export function AssessmentDetailPage() {
       setStatusConfirm(null);
     },
     onError: (e: Error) => toast.error(e.message || 'Action failed'),
+  });
+
+  const deleteMut = useMutation({
+    mutationFn: () =>
+      api(`/api/assessments/${assessmentId}`, {
+        method: 'DELETE',
+        token,
+        body: JSON.stringify({ password: deletePassword, confirm: true }),
+      }),
+    onSuccess: () => {
+      toast.success('Assessment deleted');
+      qc.invalidateQueries({ queryKey: ['assessments'] });
+      nav('/admin/assessments');
+    },
+    onError: (e: Error) => toast.error(e.message || 'Delete failed'),
   });
 
   const a = assessment.data?.assessment;
@@ -97,6 +116,20 @@ export function AssessmentDetailPage() {
                   Close
                 </Button>
               ) : null}
+              {a.status === 'draft' || a.status === 'closed' ? (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={deleteMut.isPending}
+                  onClick={() => {
+                    setDeletePassword('');
+                    setDeleteOpen(true);
+                  }}
+                >
+                  <Trash2 className="h-4 w-4" />
+                  Delete
+                </Button>
+              ) : null}
             </>
           ) : null
         }
@@ -126,6 +159,10 @@ export function AssessmentDetailPage() {
               <div>
                 <p className="text-muted-foreground">Results to students</p>
                 <p className="font-medium">{a.showScoresToStudent ? 'Visible' : 'Hidden'}</p>
+              </div>
+              <div>
+                <p className="text-muted-foreground">Previous question</p>
+                <p className="font-medium">{a.allowPrevious ? 'Allowed' : 'Disabled'}</p>
               </div>
               {a.instructions ? (
                 <div className="sm:col-span-2 lg:col-span-3">
@@ -175,6 +212,24 @@ export function AssessmentDetailPage() {
           </Card>
         </>
       )}
+
+      <PasswordConfirmDialog
+        open={deleteOpen}
+        onOpenChange={(open) => {
+          if (deleteMut.isPending) return;
+          if (!open) {
+            setDeleteOpen(false);
+            setDeletePassword('');
+          }
+        }}
+        title="Delete assessment?"
+        description="This removes the assessment and its attempts. Questions linked only to this assessment will be unlinked. Enter your admin password to confirm."
+        password={deletePassword}
+        onPasswordChange={setDeletePassword}
+        confirmLabel="Delete assessment"
+        loading={deleteMut.isPending}
+        onConfirm={() => deleteMut.mutate()}
+      />
 
       <ConfirmDialog
         open={statusConfirm === 'publish'}

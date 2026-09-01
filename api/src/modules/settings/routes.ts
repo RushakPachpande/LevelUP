@@ -4,6 +4,7 @@ import { prisma } from '../../lib/prisma.js';
 import { AppError } from '../../lib/errors.js';
 import { validateBody } from '../../middleware/validate.js';
 import { AuthedRequest, requireAuth, requireAdmin, requireStaff } from '../../middleware/auth.js';
+import { verifyAdminPassword } from '../../lib/verify-admin-password.js';
 
 export const settingsRouter = Router();
 settingsRouter.use(requireAuth);
@@ -60,6 +61,7 @@ settingsRouter.patch(
       label: z.string().optional(),
       sortOrder: z.number().int().optional(),
       isActive: z.boolean().optional(),
+      password: z.string().optional(),
     }),
   ),
   async (req: AuthedRequest, res, next) => {
@@ -69,6 +71,11 @@ settingsRouter.patch(
       });
       if (!existing) throw new AppError(404, 'Grade not found');
       const data = { ...req.body };
+      if (data.isActive === false && existing.isActive) {
+        if (!data.password) throw new AppError(400, 'Password is required to deactivate a grade');
+        await verifyAdminPassword(req, data.password);
+      }
+      delete data.password;
       if (typeof data.label === 'string') {
         data.label = data.label.trim();
         if (!data.label) throw new AppError(400, 'Label is required');
@@ -133,6 +140,7 @@ settingsRouter.patch(
       name: z.string().optional(),
       sortOrder: z.number().int().optional(),
       isActive: z.boolean().optional(),
+      password: z.string().optional(),
     }),
   ),
   async (req: AuthedRequest, res, next) => {
@@ -142,6 +150,11 @@ settingsRouter.patch(
       });
       if (!existing) throw new AppError(404, 'Subject not found');
       const data = { ...req.body };
+      if (data.isActive === false && existing.isActive) {
+        if (!data.password) throw new AppError(400, 'Password is required to deactivate a subject');
+        await verifyAdminPassword(req, data.password);
+      }
+      delete data.password;
       if (typeof data.name === 'string') {
         data.name = data.name.trim();
         if (!data.name) throw new AppError(400, 'Name is required');

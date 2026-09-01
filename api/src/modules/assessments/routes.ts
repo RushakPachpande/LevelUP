@@ -5,6 +5,7 @@ import { prisma } from '../../lib/prisma.js';
 import { AppError } from '../../lib/errors.js';
 import { validateBody } from '../../middleware/validate.js';
 import { AuthedRequest, requireAuth, requireStaff } from '../../middleware/auth.js';
+import { verifyAdminPassword } from '../../lib/verify-admin-password.js';
 import { createNotification } from '../../lib/notifications.js';
 
 export const assessmentsRouter = Router();
@@ -20,6 +21,7 @@ const assessmentSchema = z.object({
   shuffleOptions: z.boolean().optional().default(true),
   passingScore: z.number().optional().default(40),
   showScoresToStudent: z.boolean().optional().default(false),
+  allowPrevious: z.boolean().optional().default(false),
   instructions: z.string().optional().nullable(),
   startsAt: z.string().datetime().optional().nullable(),
   endsAt: z.string().datetime().optional().nullable(),
@@ -85,6 +87,7 @@ assessmentsRouter.post('/', validateBody(assessmentSchema), async (req: AuthedRe
         shuffleOptions: data.shuffleOptions,
         passingScore: data.passingScore,
         showScoresToStudent: data.showScoresToStudent,
+        allowPrevious: data.allowPrevious,
         instructions: data.instructions ?? null,
         startsAt: data.startsAt ? new Date(data.startsAt) : null,
         endsAt: data.endsAt ? new Date(data.endsAt) : null,
@@ -188,3 +191,57 @@ assessmentsRouter.post('/:id/close', async (req: AuthedRequest, res, next) => {
     next(err);
   }
 });
+
+assessmentsRouter.delete(
+  '/:id',
+  validateBody(
+    z.object({
+      password: z.string().min(1, 'Password is required'),
+      confirm: z.literal(true),
+    }),
+  ),
+  async (req: AuthedRequest, res, next) => {
+    try {
+      const schoolId = req.auth!.schoolId!;
+      const existing = await prisma.assessment.findFirst({ where: { id: req.params.id, schoolId } });
+      if (!existing) throw new AppError(404, 'Assessment not found');
+
+      await verifyAdminPassword(req, req.body.password);
+
+      const attemptCount = await prisma.subjectAttempt.count({
+        where: { assessmentId: existing.id },
+      });
+      if (existing.status === 'published' && attemptCount > 0) {
+        throw new AppError(
+          400,
+          'Cannot delete a published assessment with student attempts. Close it first or remove attempts.',
+        );
+      }
+
+      await prisma.$transaction(async (tx) => {
+        const attempts = await tx.subjectAttempt.findMany({
+          where: { assessmentId: existing.id },
+          select: { id: true },
+        });
+        const attemptIds = attempts.map((a) => a.id);
+        if (attemptIds.length) {
+          await tx.attemptResponse.deleteMany({ where: { attemptId: { in: attemptIds } } });
+          await tx.subjectAttempt.deleteMany({ where: { id: { in: attemptIds } } });
+        }
+        await tx.question.updateMany({
+          where: { assessmentId: existing.id },
+          data: { assessmentId: null },
+        });
+        await tx.passage.updateMany({
+          where: { assessmentId: existing.id },
+          data: { assessmentId: null },
+        });
+        await tx.assessment.delete({ where: { id: existing.id } });
+      });
+
+      res.json({ ok: true });
+    } catch (err) {
+      next(err);
+    }
+  },
+);

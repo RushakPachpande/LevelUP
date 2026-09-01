@@ -16,12 +16,38 @@ import { Card, CardContent } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { ThemeToggle } from '@/components/theme-toggle';
 import { cn } from '@/lib/utils';
+import { toast } from 'sonner';
+
+function hasValidAnswer(type: string | undefined, answer: unknown, selectedMulti: string[]): boolean {
+  if (!type) return false;
+  if (type === 'multiple_mcq' || type === 'image_selection') return selectedMulti.length > 0;
+  if (type === 'numerical') return typeof answer === 'number' && !Number.isNaN(answer);
+  if (type === 'short_text' || type === 'long_text') {
+    return typeof answer === 'string' && answer.trim().length > 0;
+  }
+  return answer != null && String(answer).trim().length > 0;
+}
+
+function applyExistingAnswer(
+  type: string,
+  existing: unknown,
+): { answer: unknown; selectedMulti: string[] } {
+  if (type === 'multiple_mcq' || type === 'image_selection') {
+    return {
+      answer: null,
+      selectedMulti: Array.isArray(existing) ? existing.map(String) : [],
+    };
+  }
+  return { answer: existing ?? null, selectedMulti: [] };
+}
 
 type CurrentPayload = {
   expired?: boolean;
   completed?: boolean;
   subjectComplete?: boolean;
   autoSubmitted?: boolean;
+  existingAnswer?: unknown;
+  hasExistingAnswer?: boolean;
   attempt?: {
     id: string;
     assessmentId?: string;
@@ -30,6 +56,7 @@ type CurrentPayload = {
     total: number;
     deadlineAt: string;
     warningMinutes: number;
+    allowPrevious?: boolean;
     subject: { name: string };
     remainingMs?: number | null;
   };
@@ -95,9 +122,16 @@ export function AssessmentPage() {
       setClockOffset(new Date(data.serverNow).getTime() - Date.now());
     }
     startedAt.current = Date.now();
-    setAnswer(null);
-    setSelectedMulti([]);
-  }, [data?.question?.id, data?.serverNow]);
+    const qType = data?.question?.type;
+    if (!qType) {
+      setAnswer(null);
+      setSelectedMulti([]);
+      return;
+    }
+    const filled = applyExistingAnswer(qType, data?.existingAnswer ?? null);
+    setAnswer(filled.answer);
+    setSelectedMulti(filled.selectedMulti);
+  }, [data?.question?.id, data?.serverNow, data?.existingAnswer]);
 
   const assessmentReturnPath = (assessmentId?: string) =>
     assessmentId ? `/student/assessments/${assessmentId}` : '/student';
@@ -199,6 +233,13 @@ export function AssessmentPage() {
     return () => document.removeEventListener('paste', blockPaste);
   }, [enabled]);
 
+  const previousMut = useMutation({
+    mutationFn: () =>
+      api(`/api/attempts/${attemptId}/previous`, { method: 'POST', token, body: '{}' }),
+    onSuccess: () => refetch(),
+    onError: (e: Error) => toast.error(e.message || 'Could not go back'),
+  });
+
   const submitMut = useMutation({
     mutationFn: async () => {
       const payload =
@@ -264,6 +305,8 @@ export function AssessmentPage() {
 
   const q = data?.question;
   const passage = data?.passage;
+  const canGoPrevious = Boolean(data?.attempt?.allowPrevious && (data?.attempt?.currentIndex ?? 0) > 0);
+  const answerValid = hasValidAnswer(q?.type, answer, selectedMulti);
   const progressLabel = `Q ${(data?.attempt?.currentIndex ?? 0) + 1}/${data?.attempt?.total ?? '—'}`;
   const passageProgress =
     data?.passageMeta != null
@@ -431,13 +474,36 @@ export function AssessmentPage() {
                   />
                 )}
 
-                <Button
-                  className="w-full sm:w-auto"
-                  disabled={submitMut.isPending}
-                  onClick={() => submitMut.mutate()}
-                >
-                  {submitMut.isPending ? 'Saving…' : 'Submit & next'}
-                </Button>
+                <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+                  {canGoPrevious ? (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      className="w-full sm:w-auto"
+                      disabled={previousMut.isPending || submitMut.isPending}
+                      onClick={() => previousMut.mutate()}
+                    >
+                      {previousMut.isPending ? 'Loading…' : 'Previous'}
+                    </Button>
+                  ) : null}
+                  <Button
+                    className="w-full sm:w-auto"
+                    disabled={submitMut.isPending || !answerValid}
+                    onClick={() => {
+                      if (!answerValid) {
+                        toast.error('Answer this question before continuing');
+                        return;
+                      }
+                      submitMut.mutate();
+                    }}
+                  >
+                    {submitMut.isPending
+                      ? 'Saving…'
+                      : data?.hasExistingAnswer
+                        ? 'Save & next'
+                        : 'Submit & next'}
+                  </Button>
+                </div>
                 </div>
               </div>
             ) : null}

@@ -16,6 +16,7 @@ import { PageHeader } from '@/components/admin/page-header';
 import { AdminPagination } from '@/components/admin/pagination';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { ManualAdminPasswordInput } from '@/components/manual-admin-password-input';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Badge } from '@/components/ui/badge';
@@ -370,17 +371,11 @@ export function ReportsPage() {
             </AlertDialogHeader>
             <div className="space-y-2 py-1">
               <Label htmlFor="prune-password">Admin password</Label>
-              <Input
+              <ManualAdminPasswordInput
                 id="prune-password"
-                type="password"
-                name="prune-confirm-x"
-                autoComplete="new-password"
-                autoCorrect="off"
-                autoCapitalize="off"
-                spellCheck={false}
                 value={prunePassword}
                 disabled={pruneMut.isPending}
-                onChange={(e) => setPrunePassword(e.target.value)}
+                onChange={setPrunePassword}
                 onKeyDown={(e) => {
                   if (e.key === 'Enter' && prunePassword.trim() && !pruneMut.isPending) {
                     e.preventDefault();
