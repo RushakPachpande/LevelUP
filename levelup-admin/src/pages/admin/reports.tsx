@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { CheckCircle2, Download, Loader2, Search, Trash2, X, XCircle } from 'lucide-react';
+import { CheckCircle2, Download, FilterX, Loader2, Search, Trash2, X, XCircle } from 'lucide-react';
 import { toast } from 'sonner';
 import { API_URL, api } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
@@ -45,11 +45,11 @@ import { cn } from '@/lib/utils';
 type ReportType = 'students' | 'grade' | 'assessment' | 'subject' | 'question';
 
 const TABS: { id: ReportType; label: string }[] = [
-  { id: 'students', label: 'Students' },
-  { id: 'grade', label: 'Grade' },
   { id: 'assessment', label: 'Assessment' },
+  { id: 'grade', label: 'Grade' },
   { id: 'subject', label: 'Subject' },
   { id: 'question', label: 'Question' },
+  { id: 'students', label: 'Students' },
 ];
 
 type Filters = {
@@ -125,14 +125,14 @@ function formatAnswer(answer: unknown): string {
 }
 
 export function ReportsPage() {
-  const { token } = useAuth();
+  const { token, user } = useAuth();
   const qc = useQueryClient();
-  const [type, setType] = useState<ReportType>('students');
+  const [type, setType] = useState<ReportType>('assessment');
   const [gradeId, setGradeId] = useState('');
   const [assessmentId, setAssessmentId] = useState('');
   const [subjectId, setSubjectId] = useState('');
   const [q, setQ] = useState('');
-  const debouncedQ = useDebounce(q, 400);
+  const debouncedQ = useDebounce(q, 1000);
   const searchQ = debouncedQ.trim();
   const [page, setPage] = useState(1);
   const [limit, setLimit] = useState(20);
@@ -142,6 +142,7 @@ export function ReportsPage() {
   const [exporting, setExporting] = useState(false);
   const [pruneOpen, setPruneOpen] = useState(false);
   const [prunePassword, setPrunePassword] = useState('');
+  const canPrune = user?.role === 'admin' && !import.meta.env.PROD;
 
   useEffect(() => {
     setPage(1);
@@ -196,7 +197,6 @@ export function ReportsPage() {
         responses: {
           id: string;
           answer: unknown;
-          aiScore?: number;
           aiFeedback?: string;
           question: { content: { text?: string }; correctAnswer: unknown };
           attempt: { student: { name: string }; subject: { name: string } };
@@ -205,18 +205,18 @@ export function ReportsPage() {
   });
 
   const scoreMut = useMutation({
-    mutationFn: ({ id, manualScore }: { id: string; manualScore: number }) =>
+    mutationFn: ({ id, isCorrect }: { id: string; isCorrect: boolean }) =>
       api(`/api/reports/responses/${id}/score`, {
         method: 'POST',
         token,
-        body: JSON.stringify({ manualScore }),
+        body: JSON.stringify({ isCorrect }),
       }),
     onSuccess: () => {
-      toast.success('Score saved');
+      toast.success('Marked');
       qc.invalidateQueries({ queryKey: ['review-queue'] });
       qc.invalidateQueries({ queryKey: ['report-list'] });
     },
-    onError: (e: Error) => toast.error(e.message || 'Score failed'),
+    onError: (e: Error) => toast.error(e.message || 'Mark failed'),
   });
 
   const pruneMut = useMutation({
@@ -286,17 +286,19 @@ export function ReportsPage() {
         description="Browse student, grade, assessment, subject, and question performance."
         actions={
           <>
-            <Button
-              variant="outline"
-              className="text-destructive hover:bg-destructive/10 hover:text-destructive"
-              onClick={() => {
-                setPrunePassword('');
-                setPruneOpen(true);
-              }}
-            >
-              <Trash2 className="h-4 w-4" />
-              Prune reports
-            </Button>
+            {canPrune && (
+              <Button
+                variant="outline"
+                className="text-destructive hover:bg-destructive/10 hover:text-destructive"
+                onClick={() => {
+                  setPrunePassword('');
+                  setPruneOpen(true);
+                }}
+              >
+                <Trash2 className="h-4 w-4" />
+                Prune reports
+              </Button>
+            )}
             <Button variant="outline" onClick={() => setExportConfirmOpen(true)}>
               <Download className="h-4 w-4" />
               Export Excel
@@ -348,56 +350,62 @@ export function ReportsPage() {
         </AlertDialogContent>
       </AlertDialog>
 
-      <AlertDialog
-        open={pruneOpen}
-        onOpenChange={(open) => {
-          if (pruneMut.isPending) return;
-          setPruneOpen(open);
-          if (!open) setPrunePassword('');
-        }}
-      >
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Prune all attempt data?</AlertDialogTitle>
-            <AlertDialogDescription>
-              This permanently deletes every student attempt and response for this
-              school, and resets student assessment status. Questions, assessments, and students stay.
-              Enter your admin password to continue.
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <div className="space-y-2 py-1">
-            <Label htmlFor="prune-password">Admin password</Label>
-            <Input
-              id="prune-password"
-              type="password"
-              autoComplete="current-password"
-              value={prunePassword}
-              disabled={pruneMut.isPending}
-              onChange={(e) => setPrunePassword(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' && prunePassword.trim() && !pruneMut.isPending) {
+      {canPrune && (
+        <AlertDialog
+          open={pruneOpen}
+          onOpenChange={(open) => {
+            if (pruneMut.isPending) return;
+            setPruneOpen(open);
+            if (!open) setPrunePassword('');
+          }}
+        >
+          <AlertDialogContent>
+            <AlertDialogHeader>
+              <AlertDialogTitle>Prune all attempt data?</AlertDialogTitle>
+              <AlertDialogDescription>
+                This permanently deletes every student attempt and response for this
+                school, and resets student assessment status. Questions, assessments, and students stay.
+                Enter your admin password to continue.
+              </AlertDialogDescription>
+            </AlertDialogHeader>
+            <div className="space-y-2 py-1">
+              <Label htmlFor="prune-password">Admin password</Label>
+              <Input
+                id="prune-password"
+                type="password"
+                name="prune-confirm-x"
+                autoComplete="new-password"
+                autoCorrect="off"
+                autoCapitalize="off"
+                spellCheck={false}
+                value={prunePassword}
+                disabled={pruneMut.isPending}
+                onChange={(e) => setPrunePassword(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && prunePassword.trim() && !pruneMut.isPending) {
+                    e.preventDefault();
+                    pruneMut.mutate(prunePassword);
+                  }
+                }}
+              />
+            </div>
+            <AlertDialogFooter>
+              <AlertDialogCancel disabled={pruneMut.isPending}>Cancel</AlertDialogCancel>
+              <AlertDialogAction
+                variant="destructive"
+                disabled={!prunePassword.trim() || pruneMut.isPending}
+                onClick={(e) => {
                   e.preventDefault();
                   pruneMut.mutate(prunePassword);
-                }
-              }}
-            />
-          </div>
-          <AlertDialogFooter>
-            <AlertDialogCancel disabled={pruneMut.isPending}>Cancel</AlertDialogCancel>
-            <AlertDialogAction
-              variant="destructive"
-              disabled={!prunePassword.trim() || pruneMut.isPending}
-              onClick={(e) => {
-                e.preventDefault();
-                pruneMut.mutate(prunePassword);
-              }}
-            >
-              {pruneMut.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
-              Prune all attempts
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+                }}
+              >
+                {pruneMut.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
+                Prune all attempts
+              </AlertDialogAction>
+            </AlertDialogFooter>
+          </AlertDialogContent>
+        </AlertDialog>
+      )}
 
       <Card>
         <CardContent className="space-y-4 pt-5">
@@ -504,6 +512,26 @@ export function ReportsPage() {
                 </SelectContent>
               </Select>
             )}
+
+            <Button
+              type="button"
+              variant="outline"
+              size="icon"
+              className="h-10 w-10 shrink-0"
+              disabled={!q && !gradeId && !assessmentId && !subjectId}
+              title="Clear filters"
+              aria-label="Clear filters"
+              onClick={() => {
+                setQ('');
+                setGradeId('');
+                setAssessmentId('');
+                setSubjectId('');
+                setPage(1);
+                setSelectedStudentId(null);
+              }}
+            >
+              <FilterX className="h-4 w-4" />
+            </Button>
           </div>
         </div>
 
@@ -632,7 +660,7 @@ export function ReportsPage() {
                         <span className="text-muted-foreground"> · {a.subject.name}</span>
                       </p>
                       <p className="mt-0.5 text-sm text-muted-foreground">
-                        {a.score ?? '—'}/{a.maxScore ?? '—'} ({a.pct ?? '—'}%)
+                        Correct {a.score ?? '—'}/{a.maxScore ?? '—'} ({a.pct ?? '—'}%)
                         {a.durationMinutes != null ? ` · ${a.durationMinutes} min` : ''}
                         {a.autoSubmitted ? ' · Auto-submitted' : ''}
                       </p>
@@ -657,7 +685,7 @@ export function ReportsPage() {
                         {a.responses.map((r) => (
                           <TableRow key={r.id}>
                             <TableCell className="max-w-xs font-medium">{r.questionText}</TableCell>
-                            <TableCell className="max-w-sm break-words text-muted-foreground">
+                            <TableCell className="max-w-sm wrap-break-word text-muted-foreground">
                               {formatAnswer(r.answer)}
                             </TableCell>
                             <TableCell className="whitespace-nowrap">
@@ -713,30 +741,15 @@ export function ReportsPage() {
               <p className="mt-2 text-sm">Student: {JSON.stringify(r.answer)}</p>
               <p className="text-sm text-muted-foreground">Expected: {JSON.stringify(r.question.correctAnswer)}</p>
               {r.aiFeedback ? (
-                <p className="mt-1 text-sm text-primary">
-                  AI ({r.aiScore}): {r.aiFeedback}
-                </p>
+                <p className="mt-1 text-sm text-primary">AI: {r.aiFeedback}</p>
               ) : null}
               <div className="mt-3 flex flex-wrap gap-2">
-                <Button size="sm" onClick={() => scoreMut.mutate({ id: r.id, manualScore: 1 })}>
+                <Button size="sm" onClick={() => scoreMut.mutate({ id: r.id, isCorrect: true })}>
                   Mark correct
                 </Button>
-                <Button size="sm" variant="secondary" onClick={() => scoreMut.mutate({ id: r.id, manualScore: 0 })}>
+                <Button size="sm" variant="secondary" onClick={() => scoreMut.mutate({ id: r.id, isCorrect: false })}>
                   Mark incorrect
                 </Button>
-                <form
-                  className="flex gap-2"
-                  onSubmit={(e) => {
-                    e.preventDefault();
-                    const fd = new FormData(e.currentTarget);
-                    scoreMut.mutate({ id: r.id, manualScore: Number(fd.get('score')) });
-                  }}
-                >
-                  <Input name="score" type="number" min={0} max={1} step={0.1} placeholder="0–1" className="w-24" />
-                  <Button size="sm" variant="ghost" type="submit">
-                    Save score
-                  </Button>
-                </form>
               </div>
             </div>
           ))}
@@ -812,7 +825,7 @@ function ReportTable({
           <TableRow className="hover:bg-transparent">
             <TableHead>Student</TableHead>
             <TableHead className="whitespace-nowrap">Reg ID</TableHead>
-            <TableHead className="whitespace-nowrap">Score</TableHead>
+            <TableHead className="whitespace-nowrap">Correct</TableHead>
             <TableHead className="whitespace-nowrap">Result</TableHead>
             <TableHead className="whitespace-nowrap">Time</TableHead>
             <TableHead className="whitespace-nowrap">Status</TableHead>

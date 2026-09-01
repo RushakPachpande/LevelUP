@@ -85,7 +85,7 @@ export async function tryBootstrapSession(): Promise<{ token: string; user: unkn
       // 204 = no cookie / anonymous — expected on a fresh visit.
       if (res.status === 204 || !res.ok) return null;
       const data = (await res.json()) as { token?: string; user?: { role?: string } };
-      if (data.token && data.user && data.user.role === 'admin') {
+      if (data.token && data.user && (data.user.role === 'admin' || data.user.role === 'master')) {
         return { token: data.token, user: data.user };
       }
       return null;

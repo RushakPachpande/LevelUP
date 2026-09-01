@@ -26,14 +26,12 @@ describe('gradeSubjectiveAnswer', () => {
     assert.equal(aiCalls, 0);
     assert.equal(result.isCorrect, true);
     assert.equal(result.needsReview, false);
-    assert.ok((result.aiScore ?? 0) >= 0.95);
   });
 
   it('calls AI for semantic paraphrase when key is set', async () => {
     let aiCalls = 0;
     const ai: AiGradeResult = {
       isCorrect: true,
-      score: 0.94,
       confidence: 0.92,
       feedback: 'Correct. Answer is a valid paraphrase.',
     };
@@ -49,7 +47,6 @@ describe('gradeSubjectiveAnswer', () => {
     assert.equal(aiCalls, 1);
     assert.equal(result.isCorrect, true);
     assert.equal(result.needsReview, false);
-    assert.equal(result.aiScore, 0.94);
     assert.equal(result.aiFeedback, ai.feedback);
   });
 
@@ -60,14 +57,12 @@ describe('gradeSubjectiveAnswer', () => {
       studentAnswer: 'Maybe related to energy somehow',
       gradeWithAi: async () => ({
         isCorrect: true,
-        score: 0.7,
         confidence: 0.55,
         feedback: 'Uncertain.',
       }),
     });
     assert.equal(result.needsReview, true);
     assert.equal(result.isCorrect, null);
-    assert.equal(result.aiScore, 0.7);
   });
 
   it('trusts confident AI incorrect grades', async () => {
@@ -77,7 +72,6 @@ describe('gradeSubjectiveAnswer', () => {
       studentAnswer: 'Respiration',
       gradeWithAi: async () => ({
         isCorrect: false,
-        score: 0.05,
         confidence: 0.95,
         feedback: 'Incorrect. The answer refers to respiration instead of photosynthesis.',
       }),

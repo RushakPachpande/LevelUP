@@ -5,7 +5,7 @@ import multer from 'multer';
 import { prisma } from '../../lib/prisma.js';
 import { AppError } from '../../lib/errors.js';
 import { validateBody } from '../../middleware/validate.js';
-import { AuthedRequest, requireAuth, requireAdmin } from '../../middleware/auth.js';
+import { AuthedRequest, requireAuth, requireAdmin, requireStaff } from '../../middleware/auth.js';
 import { getDefaultSchoolId } from '../../lib/default-school.js';
 import { keyFromUploadUrl, storage } from '../../lib/storage.js';
 import { UPLOAD_LIMITS } from '../../lib/upload-limits.js';
@@ -24,7 +24,9 @@ const upload = multer({
 
 export const usersRouter = Router();
 
-usersRouter.use(requireAuth, requireAdmin);
+usersRouter.use(requireAuth);
+
+const staffRoleSchema = z.enum(['admin', 'master']);
 
 const adminSelect = {
   id: true,
@@ -41,12 +43,14 @@ const createSchema = z.object({
   email: z.string().email(),
   name: z.string().min(1).max(120),
   password: z.string().min(8).max(128),
+  role: staffRoleSchema.optional().default('admin'),
 });
 
 const patchSchema = z.object({
   name: z.string().min(1).max(120).optional(),
   email: z.string().email().optional(),
   isActive: z.boolean().optional(),
+  role: staffRoleSchema.optional(),
 });
 
 const resetPasswordSchema = z.object({
@@ -58,7 +62,7 @@ const changePasswordSchema = z.object({
   newPassword: z.string().min(8).max(128),
 });
 
-usersRouter.get('/', async (_req, res, next) => {
+usersRouter.get('/', requireAdmin, async (_req, res, next) => {
   try {
     const users = await prisma.user.findMany({
       select: adminSelect,
@@ -70,12 +74,12 @@ usersRouter.get('/', async (_req, res, next) => {
   }
 });
 
-usersRouter.post('/', validateBody(createSchema), async (req: AuthedRequest, res, next) => {
+usersRouter.post('/', requireAdmin, validateBody(createSchema), async (req: AuthedRequest, res, next) => {
   try {
     const data = req.body as z.infer<typeof createSchema>;
     const email = data.email.trim().toLowerCase();
     const existing = await prisma.user.findUnique({ where: { email } });
-    if (existing) throw new AppError(409, 'An admin with this email already exists');
+    if (existing) throw new AppError(409, 'A user with this email already exists');
 
     const schoolId = req.auth!.schoolId ?? (await getDefaultSchoolId());
     const passwordHash = await bcrypt.hash(data.password, 10);
@@ -84,7 +88,7 @@ usersRouter.post('/', validateBody(createSchema), async (req: AuthedRequest, res
         email,
         name: data.name.trim(),
         passwordHash,
-        role: 'admin',
+        role: data.role,
         schoolId,
       },
       select: adminSelect,
@@ -97,6 +101,7 @@ usersRouter.post('/', validateBody(createSchema), async (req: AuthedRequest, res
 
 usersRouter.post(
   '/me/change-password',
+  requireStaff,
   validateBody(changePasswordSchema),
   async (req: AuthedRequest, res, next) => {
     try {
@@ -117,7 +122,7 @@ usersRouter.post(
   },
 );
 
-usersRouter.post('/me/avatar', upload.single('file'), async (req: AuthedRequest, res, next) => {
+usersRouter.post('/me/avatar', requireStaff, upload.single('file'), async (req: AuthedRequest, res, next) => {
   try {
     if (!req.file) throw new AppError(400, 'File required');
     const userId = req.auth!.sub;
@@ -142,7 +147,7 @@ usersRouter.post('/me/avatar', upload.single('file'), async (req: AuthedRequest,
   }
 });
 
-usersRouter.delete('/me/avatar', async (req: AuthedRequest, res, next) => {
+usersRouter.delete('/me/avatar', requireStaff, async (req: AuthedRequest, res, next) => {
   try {
     const userId = req.auth!.sub;
     const user = await prisma.user.findUnique({ where: { id: userId } });
@@ -160,7 +165,7 @@ usersRouter.delete('/me/avatar', async (req: AuthedRequest, res, next) => {
   }
 });
 
-usersRouter.patch('/:id', validateBody(patchSchema), async (req: AuthedRequest, res, next) => {
+usersRouter.patch('/:id', requireAdmin, validateBody(patchSchema), async (req: AuthedRequest, res, next) => {
   try {
     const data = req.body as z.infer<typeof patchSchema>;
     const existing = await prisma.user.findUnique({ where: { id: req.params.id } });
@@ -175,7 +180,7 @@ usersRouter.patch('/:id', validateBody(patchSchema), async (req: AuthedRequest, 
       email = data.email.trim().toLowerCase();
       if (email !== existing.email) {
         const clash = await prisma.user.findUnique({ where: { email } });
-        if (clash) throw new AppError(409, 'An admin with this email already exists');
+        if (clash) throw new AppError(409, 'A user with this email already exists');
       }
     }
 
@@ -185,6 +190,7 @@ usersRouter.patch('/:id', validateBody(patchSchema), async (req: AuthedRequest, 
         ...(data.name !== undefined ? { name: data.name.trim() } : {}),
         ...(email !== undefined ? { email } : {}),
         ...(data.isActive !== undefined ? { isActive: data.isActive } : {}),
+        ...(data.role !== undefined ? { role: data.role } : {}),
       },
       select: adminSelect,
     });
@@ -196,6 +202,7 @@ usersRouter.patch('/:id', validateBody(patchSchema), async (req: AuthedRequest, 
 
 usersRouter.post(
   '/:id/reset-password',
+  requireAdmin,
   validateBody(resetPasswordSchema),
   async (req, res, next) => {
     try {

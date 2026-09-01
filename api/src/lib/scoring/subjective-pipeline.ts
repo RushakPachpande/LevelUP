@@ -2,7 +2,6 @@ import { scoreTextHeuristic } from './text-heuristic.js';
 import { gradeWithOpenRouter } from './openrouter-grader.js';
 import {
   AI_CONFIDENCE_THRESHOLD,
-  HEURISTIC_PASS_SCORE,
   HEURISTIC_SHORT_CIRCUIT_SCORE,
   type GradingResult,
   type GradingSource,
@@ -21,7 +20,6 @@ function logSubjectiveGrading(payload: {
   expectedAnswer: unknown;
   studentAnswer: unknown;
   heuristicScore: number | null;
-  aiScore: number | null;
   aiConfidence: number | null;
   isCorrect: boolean | null;
   needsReview: boolean;
@@ -35,7 +33,6 @@ function logSubjectiveGrading(payload: {
       expectedAnswer: truncate(payload.expectedAnswer, 200),
       studentAnswer: truncate(payload.studentAnswer, 200),
       heuristicScore: payload.heuristicScore,
-      aiScore: payload.aiScore,
       aiConfidence: payload.aiConfidence,
       isCorrect: payload.isCorrect,
       needsReview: payload.needsReview,
@@ -44,18 +41,9 @@ function logSubjectiveGrading(payload: {
   );
 }
 
-function finalizeHeuristic(score: number, feedback: string): GradingResult {
-  return {
-    isCorrect: score >= HEURISTIC_PASS_SCORE,
-    needsReview: false,
-    aiScore: score,
-    aiFeedback: feedback,
-  };
-}
-
 /**
- * Subjective grading pipeline:
- * 1. Local heuristic short-circuits only very obvious matches (>= 0.95).
+ * Subjective grading pipeline (binary correct/wrong only):
+ * 1. Local heuristic short-circuits only very obvious matches (>= 0.95) → correct.
  * 2. If OPENROUTER_API_KEY is set, OpenRouter is the primary semantic evaluator.
  * 3. Trust AI when confidence >= 0.80; otherwise send to manual review.
  * 4. Without API key, inconclusive heuristic → manual review.
@@ -65,14 +53,17 @@ export async function gradeSubjectiveAnswer(params: SubjectiveGradeParams): Prom
   const gradeWithAi = params.gradeWithAi ?? gradeWithOpenRouter;
 
   if (heuristic && heuristic.score >= HEURISTIC_SHORT_CIRCUIT_SCORE) {
-    const result = finalizeHeuristic(heuristic.score, heuristic.feedback);
+    const result: GradingResult = {
+      isCorrect: true,
+      needsReview: false,
+      aiFeedback: heuristic.feedback,
+    };
     logSubjectiveGrading({
       questionId: params.questionId,
       questionType: params.questionType,
       expectedAnswer: params.correctAnswer,
       studentAnswer: params.studentAnswer,
       heuristicScore: heuristic.score,
-      aiScore: result.aiScore,
       aiConfidence: null,
       isCorrect: result.isCorrect,
       needsReview: result.needsReview,
@@ -96,7 +87,6 @@ export async function gradeSubjectiveAnswer(params: SubjectiveGradeParams): Prom
         const result: GradingResult = {
           isCorrect: ai.isCorrect,
           needsReview: false,
-          aiScore: ai.score,
           aiFeedback: ai.feedback,
         };
         logSubjectiveGrading({
@@ -105,7 +95,6 @@ export async function gradeSubjectiveAnswer(params: SubjectiveGradeParams): Prom
           expectedAnswer: params.correctAnswer,
           studentAnswer: params.studentAnswer,
           heuristicScore: heuristic?.score ?? null,
-          aiScore: ai.score,
           aiConfidence: ai.confidence,
           isCorrect: result.isCorrect,
           needsReview: result.needsReview,
@@ -117,7 +106,6 @@ export async function gradeSubjectiveAnswer(params: SubjectiveGradeParams): Prom
       const result: GradingResult = {
         isCorrect: null,
         needsReview: true,
-        aiScore: ai.score,
         aiFeedback: ai.feedback,
       };
       logSubjectiveGrading({
@@ -126,7 +114,6 @@ export async function gradeSubjectiveAnswer(params: SubjectiveGradeParams): Prom
         expectedAnswer: params.correctAnswer,
         studentAnswer: params.studentAnswer,
         heuristicScore: heuristic?.score ?? null,
-        aiScore: ai.score,
         aiConfidence: ai.confidence,
         isCorrect: result.isCorrect,
         needsReview: result.needsReview,
@@ -139,7 +126,6 @@ export async function gradeSubjectiveAnswer(params: SubjectiveGradeParams): Prom
   const result: GradingResult = {
     isCorrect: null,
     needsReview: true,
-    aiScore: heuristic?.score ?? null,
     aiFeedback: heuristic?.feedback ?? null,
   };
   logSubjectiveGrading({
@@ -148,7 +134,6 @@ export async function gradeSubjectiveAnswer(params: SubjectiveGradeParams): Prom
     expectedAnswer: params.correctAnswer,
     studentAnswer: params.studentAnswer,
     heuristicScore: heuristic?.score ?? null,
-    aiScore: result.aiScore,
     aiConfidence: null,
     isCorrect: result.isCorrect,
     needsReview: result.needsReview,
@@ -165,12 +150,10 @@ export async function scoreSubjectiveText(
 }
 
 /**
- * Apply an AI grade result using confidence threshold.
- * Used by routes for any needsReview path that already called OpenRouter.
+ * Apply an AI grade result using confidence threshold (binary correct/wrong).
  */
 export function applyAiGradingResult(ai: {
   isCorrect?: boolean;
-  score: number;
   confidence?: number;
   feedback: string;
 }): GradingResult {
@@ -179,23 +162,12 @@ export function applyAiGradingResult(ai: {
     return {
       isCorrect: ai.isCorrect,
       needsReview: false,
-      aiScore: ai.score,
       aiFeedback: ai.feedback,
     };
-  }
-  // Legacy responses without confidence: fall back to score bands.
-  if (ai.confidence == null) {
-    if (ai.score >= 0.65) {
-      return { isCorrect: true, needsReview: false, aiScore: ai.score, aiFeedback: ai.feedback };
-    }
-    if (ai.score <= 0.35) {
-      return { isCorrect: false, needsReview: false, aiScore: ai.score, aiFeedback: ai.feedback };
-    }
   }
   return {
     isCorrect: null,
     needsReview: true,
-    aiScore: ai.score,
     aiFeedback: ai.feedback,
   };
 }

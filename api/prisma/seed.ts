@@ -1,3 +1,4 @@
+import 'dotenv/config';
 import bcrypt from 'bcryptjs';
 import { PrismaClient, QuestionType } from '@prisma/client';
 
@@ -199,6 +200,15 @@ async function main() {
       passwordHash,
       name: 'Demo Admin',
       role: 'admin',
+      schoolId: school.id,
+    },
+  });
+  await prisma.user.create({
+    data: {
+      email: 'master@levelup.local',
+      passwordHash,
+      name: 'Demo Master',
+      role: 'master',
       schoolId: school.id,
     },
   });
@@ -410,6 +420,7 @@ async function main() {
   console.log({
     school: school.code,
     admin: 'admin@levelup.local / Admin@123',
+    master: 'master@levelup.local / Admin@123',
     students: students.map((s) => s.registrationId),
     questions: totalQuestions,
     assessments: createdAssessments,

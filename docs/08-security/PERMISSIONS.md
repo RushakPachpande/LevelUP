@@ -9,8 +9,9 @@ Related: [ROLES.md](./ROLES.md) · [SECURITY_MODEL.md](./SECURITY_MODEL.md) · [
 ## 1. Mechanism
 
 ```ts
-requireRoles(...roles: JwtRole[])  // JwtRole = 'student' | 'admin'
+requireRoles(...roles: JwtRole[])  // JwtRole = 'student' | 'admin' | 'master'
 requireAdmin = requireRoles('admin')
+requireStaff = requireRoles('admin', 'master')
 requireStudent = requireRoles('student')
 ```
 
@@ -18,11 +19,11 @@ Failure → `AppError(403, 'Forbidden')`. Unauthenticated → `401`.
 
 There is **no** `Permission` model, CASL, or policy engine in the codebase.
 
+Legend below: **P** public · **A** admin only · **M** staff (`admin` or `master`) · **S** student · **Any** any valid JWT.
+
 ---
 
 ## 2. Endpoint access matrix
-
-Legend: **P** public · **A** admin JWT · **S** student JWT · **Any** any valid JWT.
 
 ### Auth (`/api/auth`)
 
@@ -33,9 +34,9 @@ Legend: **P** public · **A** admin JWT · **S** student JWT · **Any** any vali
 | POST | `/refresh` | P (refresh cookie) |
 | POST | `/logout` | Any |
 | GET | `/me` | Any |
-| GET/DELETE | `/sessions`, `/sessions/:id` | A |
-| GET/DELETE | `/trusted-devices`, `/trusted-devices/:id` | A |
-| POST | `/admin/totp/setup`, `/setup/cancel`, `/enable`, `/disable` | A |
+| GET/DELETE | `/sessions`, `/sessions/:id` | M |
+| GET/DELETE | `/trusted-devices`, `/trusted-devices/:id` | M |
+| POST | `/admin/totp/setup`, `/setup/cancel`, `/enable`, `/disable` | M |
 
 ### Students (`/api/students`)
 
@@ -49,11 +50,32 @@ Legend: **P** public · **A** admin JWT · **S** student JWT · **Any** any vali
 | Method | Path | Access |
 |--------|------|--------|
 | GET | `/samples/csv`, `/samples/xlsx` | P |
-| Remaining CRUD/import/upload | | A |
+| Remaining CRUD/import/upload | | M |
 
-### Assessments, settings, reports, users
+### Assessments (`/api/assessments`)
 
-Entire routers: **A** (`requireAuth` + `requireAdmin`).
+Entire router: **M** (`requireAuth` + `requireStaff`).
+
+### Reports (`/api/reports`)
+
+| Method | Path | Access |
+|--------|------|--------|
+| POST | `/prune` | A |
+| All other report routes | | M |
+
+### Users (`/api/users`)
+
+| Method | Path | Access |
+|--------|------|--------|
+| GET/POST `/`, PATCH `/:id`, POST `/:id/reset-password` | | A |
+| `/me/change-password`, `/me/avatar` | | M |
+
+### Settings (`/api/settings`)
+
+| Method | Path | Access |
+|--------|------|--------|
+| GET | `/grades`, `/subjects` | M |
+| POST/PATCH | grades & subjects | A |
 
 ### Notifications (`/api/notifications`)
 
@@ -80,24 +102,10 @@ All documented attempt routes: **S** (`requireAuth` + `requireStudent`).
 | Path | Access |
 |------|--------|
 | `GET /health` | P |
-| `/uploads/*` | P |
 
 ---
 
-## 3. Object-level rules (application)
+## 3. Notes
 
-| Rule | Enforcement |
-|------|-------------|
-| Admin data scoped by `schoolId` from JWT | Queries include `schoolId` from `req.auth` |
-| Student can only touch own attempts | `studentId: req.auth!.sub` |
-| Student assessment access by school/grade + published window | `assessment-access.ts` |
-| Subject order lock | previous subject submitted |
-| Self-deactivation blocked | `users` patch |
-
-Fine-grained “can edit this assessment if owner” ACLs: **Not implemented in current project.**
-
----
-
-## 4. Frontend route guards
-
-`web/src/App.tsx` does not define a centralized route-guard component tree beyond auth context usage inside pages. Server remains authoritative for API authorization. Dedicated frontend permission library: **Not implemented in current project.**
+- Master users share the admin login path and `typ: 'admin'` JWT; RBAC is via `role`.
+- Admin UI hides Students / Users / Settings from masters; API still enforces the matrix above.

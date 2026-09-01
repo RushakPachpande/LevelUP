@@ -120,11 +120,11 @@ export function AssessmentDetailPage() {
                 <p className="font-medium">{a.grade.label}</p>
               </div>
               <div>
-                <p className="text-muted-foreground">Passing score</p>
+                <p className="text-muted-foreground">Pass mark</p>
                 <p className="font-medium">{a.passingScore}%</p>
               </div>
               <div>
-                <p className="text-muted-foreground">Scores to students</p>
+                <p className="text-muted-foreground">Results to students</p>
                 <p className="font-medium">{a.showScoresToStudent ? 'Visible' : 'Hidden'}</p>
               </div>
               {a.instructions ? (

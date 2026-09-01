@@ -11,10 +11,11 @@ Defined in `api/prisma/schema.prisma`:
 ```prisma
 enum Role {
   admin
+  master
 }
 ```
 
-`User.role` defaults to `admin`. Historical values `platform_admin` / `school_admin` were collapsed in migration `20260804020000_role_admin_avatar`.
+`User.role` defaults to `admin`. Historical values `platform_admin` / `school_admin` were collapsed in migration `20260804020000_role_admin_avatar`. Value `master` was added in `20260810120000_role_master`.
 
 There is **no** Prisma role for students.
 
@@ -25,30 +26,44 @@ There is **no** Prisma role for students.
 From `api/src/lib/jwt.ts`:
 
 ```ts
-export type JwtRole = 'student' | 'admin';
+export type JwtRole = 'student' | 'admin' | 'master';
 ```
 
-| JWT `role` / `typ` | Backing row | Login path |
-|--------------------|-------------|------------|
-| `admin` | `User` | `POST /api/auth/admin/login` |
-| `student` | `Student` | `POST /api/auth/student/login` |
+| JWT `role` | JWT `typ` | Backing row | Login path |
+|------------|-----------|-------------|------------|
+| `admin` | `admin` | `User` | `POST /api/auth/admin/login` |
+| `master` | `admin` | `User` | `POST /api/auth/admin/login` |
+| `student` | `student` | `Student` | `POST /api/auth/student/login` |
+
+Staff users (admin and master) share `typ: 'admin'` and the admin refresh-cookie audience. Authorization uses JWT `role`.
 
 ---
 
-## 3. Admin (`User`)
+## 3. Admin (`User.role = admin`)
 
 | Attribute | Behavior |
 |-----------|----------|
 | Credentials | email + password; optional TOTP |
 | School | `User.schoolId` nullable; login may assign `getDefaultSchoolId()` |
-| Capabilities | All admin routers: students, questions, assessments, settings, reports, users; session/TOTP management; notifications as `targetType=user` |
+| Capabilities | Full staff access: students, users, settings mutations, assessments, questions, reports (including prune), session/TOTP; notifications as `targetType=user` |
 | Seed demo | `admin@levelup.local` / `Admin@123` (`HOW-TO-RUN.md`, `seed.ts`) |
 
-Multiple admins supported via `users` CRUD (`modules/users/routes.ts`). Distinguishing platform vs school admin: **Not implemented in current project** (single `admin` role).
+Admins create/edit other users (including masters) via `users` CRUD.
 
 ---
 
-## 4. Student (`Student`)
+## 4. Master (`User.role = master`)
+
+| Attribute | Behavior |
+|-----------|----------|
+| Credentials | Same as admin (email + password; optional TOTP) |
+| Capabilities | Assessments CRUD (publish/close), questions CRUD/import, reports view/export/review/score, dashboard stats; read-only `GET` grades/subjects for assessment forms; own password/avatar/sessions/TOTP |
+| Denied | Students CRUD, users CRUD, settings mutations, reports prune |
+| Seed demo | `master@levelup.local` / `Admin@123` |
+
+---
+
+## 5. Student (`Student`)
 
 | Attribute | Behavior |
 |-----------|----------|
@@ -61,19 +76,20 @@ Multiple admins supported via `users` CRUD (`modules/users/routes.ts`). Distingu
 
 ---
 
-## 5. Role checks in code
+## 6. Role checks in code
 
 | Helper | Allows |
 |--------|--------|
 | `requireAdmin` | JWT role `admin` |
+| `requireStaff` | JWT roles `admin` or `master` |
 | `requireStudent` | JWT role `student` |
-| `requireAuth` alone | either role (must pass session checks) |
+| `requireAuth` alone | any authenticated principal (must pass session checks) |
 
 `notifySchoolAdmins` queries `role: Role.admin` (`lib/notifications.ts`).
 
 ---
 
-## 6. Absent role features
+## 7. Absent role features
 
 | Feature | Status |
 |---------|--------|

@@ -69,7 +69,7 @@ Port publish: `5432:5432`.
 `deploy/levelup-api.service.example`:
 
 - `Environment=NODE_ENV=production`
-- `EnvironmentFile=/var/www/levelup/api/.env`
+- `EnvironmentFile=/var/www/html/LevelUP/api/.env`
 
 ---
 

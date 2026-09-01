@@ -119,11 +119,21 @@ OPENROUTER_MODEL=openai/gpt-4o-mini
 
 ## Production hosting
 
-See [docs/_archive/PRODUCTION-HOSTING.md](docs/_archive/PRODUCTION-HOSTING.md) for same-VPS deploy with existing nginx, and [deploy/nginx/levelup.conf.example](deploy/nginx/levelup.conf.example) for both SPA server blocks:
+Canonical guide: [docs/10-devops/DEPLOYMENT.md](docs/10-devops/DEPLOYMENT.md) (hybrid Azure SWA + VM). CI notes: [docs/10-devops/CI_CD.md](docs/10-devops/CI_CD.md).
 
-- Student frontend: `levelup.yourdomain.com` (static build of `levelup-client/dist`)
-- Admin frontend: `admin.levelup.yourdomain.com` (static build of `levelup-admin/dist`)
-- API: `api.levelup.yourdomain.com` → Node on `127.0.0.1` via systemd
+| URL | Host |
+|-----|------|
+| `https://levelup.fureinc.com` | Azure Static Web App (`levelup-client`) |
+| `https://admin.levelup.fureinc.com` | Azure Static Web App (`levelup-admin`) |
+| `https://api.levelup.fureinc.com` | Ubuntu VM nginx → `127.0.0.1:3000` (pm2, single instance) |
+
+Production API `CORS_ORIGIN` must be exactly:
+
+`https://levelup.fureinc.com,https://admin.levelup.fureinc.com`
+
+SPA builds must set `VITE_API_URL=https://api.levelup.fureinc.com` (GitHub Actions workflows do this). Keep all three hostnames under `fureinc.com` so `SameSite=Lax` refresh cookies work.
+
+Samples: [`deploy/ecosystem.config.cjs`](deploy/ecosystem.config.cjs), [`deploy/nginx/api.levelup.conf.example`](deploy/nginx/api.levelup.conf.example). SPA-on-VPS nginx blocks in [`deploy/nginx/levelup.conf.example`](deploy/nginx/levelup.conf.example) are legacy/optional.
 
 Local Compose remains **db only** (`docker compose up -d db`). Uploads stay local (`STORAGE_PROVIDER=local`) unless you implement S3 later.
 

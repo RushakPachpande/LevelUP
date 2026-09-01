@@ -39,7 +39,7 @@ Local development is unchanged: [HOW-TO-RUN.md](../HOW-TO-RUN.md) (`docker compo
 Example layout:
 
 ```text
-/var/www/levelup/
+/var/www/html/LevelUP/
   api/
   web/
   docker-compose.yml   # optional, for Postgres
@@ -48,16 +48,16 @@ Example layout:
 Copy or clone the repo (at least `api/`, `web/`, `deploy/`, and `docker-compose.yml` if you use Compose for the DB).
 
 ```bash
-sudo mkdir -p /var/www/levelup
-# sync/clone into /var/www/levelup
-sudo chown -R "$USER":www-data /var/www/levelup
+sudo mkdir -p /var/www/html/LevelUP
+# sync/clone into /var/www/html/LevelUP
+sudo chown -R "$USER":www-data /var/www/html/LevelUP
 ```
 
 ---
 
 ## 2. Postgres
 
-From `/var/www/levelup` (or wherever `docker-compose.yml` lives):
+From `/var/www/html/LevelUP` (or wherever `docker-compose.yml` lives):
 
 ```bash
 # Prefer a strong alphanumeric password in compose / .env for Postgres
@@ -77,7 +77,7 @@ postgresql://levelup:YOUR_PASSWORD@127.0.0.1:5432/levelup?schema=public
 ## 3. Configure and build the API
 
 ```bash
-cd /var/www/levelup/api
+cd /var/www/html/LevelUP/api
 cp .env.example .env
 nano .env
 ```
@@ -91,7 +91,7 @@ PORT=3000
 DATABASE_URL=postgresql://levelup:YOUR_PASSWORD@127.0.0.1:5432/levelup?schema=public
 JWT_SECRET=use-a-long-random-secret-at-least-16-chars
 CORS_ORIGIN=https://levelup.mydomain.com
-UPLOAD_DIR=/var/www/levelup/api/uploads
+UPLOAD_DIR=/var/www/html/LevelUP/api/uploads
 ```
 
 Optional: `OPENROUTER_API_KEY` (see `.env.example`).
@@ -130,7 +130,7 @@ curl -sS http://127.0.0.1:3000/health
 
 ```bash
 # Ensure ExecStart node path matches: which node
-sudo cp /var/www/levelup/deploy/levelup-api.service.example /etc/systemd/system/levelup-api.service
+sudo cp /var/www/html/LevelUP/deploy/levelup-api.service.example /etc/systemd/system/levelup-api.service
 sudo nano /etc/systemd/system/levelup-api.service
 ```
 
@@ -150,10 +150,10 @@ Logs: `journalctl -u levelup-api -f`
 ## 5. Build the frontend
 
 ```bash
-cd /var/www/levelup/web
+cd /var/www/html/LevelUP/web
 npm ci
 VITE_API_URL=https://api.levelup.mydomain.com npm run build
-# output: /var/www/levelup/web/dist
+# output: /var/www/html/LevelUP/web/dist
 sudo chown -R www-data:www-data dist
 ```
 
@@ -169,8 +169,8 @@ Samples in the repo:
 - [`deploy/nginx/api.levelup.conf.example`](../deploy/nginx/api.levelup.conf.example) — API proxy
 
 ```bash
-sudo cp /var/www/levelup/deploy/nginx/levelup.conf.example /etc/nginx/sites-available/levelup
-sudo cp /var/www/levelup/deploy/nginx/api.levelup.conf.example /etc/nginx/sites-available/api.levelup
+sudo cp /var/www/html/LevelUP/deploy/nginx/levelup.conf.example /etc/nginx/sites-available/levelup
+sudo cp /var/www/html/LevelUP/deploy/nginx/api.levelup.conf.example /etc/nginx/sites-available/api.levelup
 sudo nano /etc/nginx/sites-available/levelup      # server_name + root
 sudo nano /etc/nginx/sites-available/api.levelup  # server_name
 
@@ -208,7 +208,7 @@ Or issue each domain separately if you prefer.
 ## Redeploy
 
 ```bash
-cd /var/www/levelup
+cd /var/www/html/LevelUP
 # pull / sync new code
 
 cd api
@@ -230,7 +230,7 @@ VITE_API_URL=https://api.levelup.mydomain.com npm run build
 | Data | Location |
 |------|----------|
 | Database | Postgres volume / `pg_dump` |
-| Uploads | `UPLOAD_DIR` (e.g. `/var/www/levelup/api/uploads`) |
+| Uploads | `UPLOAD_DIR` (e.g. `/var/www/html/LevelUP/api/uploads`) |
 
 ```bash
 docker compose exec -T db pg_dump -U levelup levelup > levelup-backup.sql
@@ -244,7 +244,7 @@ docker compose exec -T db pg_dump -U levelup levelup > levelup-backup.sql
 sudo systemctl disable --now levelup-api
 sudo rm -f /etc/nginx/sites-enabled/levelup /etc/nginx/sites-enabled/api.levelup
 sudo nginx -t && sudo systemctl reload nginx
-# optional: remove sites-available files and /var/www/levelup
+# optional: remove sites-available files and /var/www/html/LevelUP
 ```
 
 Other apps remain untouched.

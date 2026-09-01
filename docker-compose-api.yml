@@ -1,0 +1,57 @@
+# REFERENCE ONLY — not used in production.
+# Production API runs on the VM with PM2 (see deploy/ecosystem.config.cjs) behind nginx.
+#
+# Optional Docker path if you ever want a containerized API instead of PM2:
+#   1. Copy .env.example → .env (POSTGRES_*) and `docker compose up -d db`
+#   2. api/.env for JWT_SECRET, CORS_ORIGIN, etc.
+#   3. docker compose -f docker-compose-api.yml build
+#   4. docker compose -f docker-compose-api.yml run --rm api npx prisma migrate deploy
+#   5. docker compose -f docker-compose-api.yml up -d
+#
+# DATABASE_URL host is levelup-postgres (container_name from docker-compose.yml).
+
+name: levelup-api
+
+services:
+  api:
+    build:
+      context: ./api
+      dockerfile: Dockerfile
+    container_name: levelup-api
+    restart: unless-stopped
+    env_file:
+      - ./api/.env
+    environment:
+      NODE_ENV: production
+      HOST: 0.0.0.0
+      PORT: 3000
+      UPLOAD_DIR: /app/uploads
+      DATABASE_URL: postgresql://${POSTGRES_USER:-levelup}:${POSTGRES_PASSWORD:-levelup}@levelup-postgres:5432/${POSTGRES_DB:-levelup}?schema=public
+    ports:
+      # Bound to loopback — put nginx (or a reverse proxy) in front for public HTTPS
+      - "127.0.0.1:3000:3000"
+    volumes:
+      - api_uploads:/app/uploads
+    networks:
+      - levelup
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:3000/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))",
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+
+volumes:
+  api_uploads:
+
+networks:
+  levelup:
+    # Same default network as `docker compose up -d db` in this repo
+    name: levelup_default
+    external: true

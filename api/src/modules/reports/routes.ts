@@ -4,7 +4,7 @@ import bcrypt from 'bcryptjs';
 import { prisma } from '../../lib/prisma.js';
 import { AppError } from '../../lib/errors.js';
 import { validateBody } from '../../middleware/validate.js';
-import { AuthedRequest, requireAuth, requireAdmin } from '../../middleware/auth.js';
+import { AuthedRequest, requireAuth, requireAdmin, requireStaff } from '../../middleware/auth.js';
 import {
   getFilters,
   getStudentReport,
@@ -14,7 +14,7 @@ import {
 } from './service.js';
 
 export const reportsRouter = Router();
-reportsRouter.use(requireAuth, requireAdmin);
+reportsRouter.use(requireAuth, requireStaff);
 
 /**
  * TEMPORARY (testing only): wipe all attempt/report data for this school so
@@ -24,6 +24,7 @@ reportsRouter.use(requireAuth, requireAdmin);
  */
 reportsRouter.post(
   '/prune',
+  requireAdmin,
   validateBody(
     z.object({
       password: z.string().min(1, 'Password is required'),
@@ -213,8 +214,7 @@ reportsRouter.post(
   '/responses/:id/score',
   validateBody(
     z.object({
-      manualScore: z.number().min(0).max(1),
-      isCorrect: z.boolean().optional(),
+      isCorrect: z.boolean(),
     }),
   ),
   async (req: AuthedRequest, res, next) => {
@@ -227,8 +227,7 @@ reportsRouter.post(
       const updated = await prisma.attemptResponse.update({
         where: { id: response.id },
         data: {
-          manualScore: req.body.manualScore,
-          isCorrect: req.body.isCorrect ?? req.body.manualScore >= 0.7,
+          isCorrect: req.body.isCorrect,
           needsReview: false,
           scoredById: req.auth!.sub,
         },
@@ -236,11 +235,8 @@ reportsRouter.post(
 
       const responses = await prisma.attemptResponse.findMany({ where: { attemptId: response.attemptId } });
       const score = responses.reduce((sum, r) => {
-        if (r.id === updated.id) return sum + (updated.manualScore ?? 0);
-        if (r.manualScore != null) return sum + r.manualScore;
-        if (r.aiScore != null) return sum + r.aiScore;
-        if (r.isCorrect) return sum + 1;
-        return sum;
+        const correct = r.id === updated.id ? updated.isCorrect : r.isCorrect;
+        return sum + (correct ? 1 : 0);
       }, 0);
       await prisma.subjectAttempt.update({
         where: { id: response.attemptId },

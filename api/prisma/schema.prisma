@@ -9,6 +9,7 @@ datasource db {
 
 enum Role {
   admin
+  master
 }
 
 enum QuestionType {
@@ -20,6 +21,7 @@ enum QuestionType {
   long_text
   image_mcq
   image_selection
+  comprehension_mcq
 }
 
 enum QuestionStatus {
@@ -64,6 +66,7 @@ model School {
   users         User[]
   students      Student[]
   questions     Question[]
+  passages      Passage[]
   assessments   Assessment[]
   grades        Grade[]
   subjects      Subject[]
@@ -86,6 +89,7 @@ model Grade {
   school      School       @relation(fields: [schoolId], references: [id])
   students    Student[]
   questions   Question[]
+  passages    Passage[]
   assessments Assessment[]
 
   @@unique([schoolId, level])
@@ -106,6 +110,7 @@ model Subject {
 
   school             School                  @relation(fields: [schoolId], references: [id])
   questions          Question[]
+  passages           Passage[]
   assessmentSubjects AssessmentSubject[]
   attempts           SubjectAttempt[]
 
@@ -215,6 +220,25 @@ model Student {
   @@map("students")
 }
 
+model Passage {
+  id        String   @id @default(uuid())
+  schoolId  String   @map("school_id")
+  gradeId   String   @map("grade_id")
+  subjectId String   @map("subject_id")
+  title     String?
+  body      String
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  school    School     @relation(fields: [schoolId], references: [id])
+  grade     Grade      @relation(fields: [gradeId], references: [id])
+  subject   Subject    @relation(fields: [subjectId], references: [id])
+  questions Question[]
+
+  @@index([schoolId, gradeId, subjectId])
+  @@map("passages")
+}
+
 model Question {
   id            String         @id @default(uuid())
   schoolId      String         @map("school_id")
@@ -229,13 +253,17 @@ model Question {
   createdById   String?        @map("created_by_id")
   createdAt     DateTime       @default(now()) @map("created_at")
   updatedAt     DateTime       @updatedAt @map("updated_at")
+  passageId     String?        @map("passage_id")
+  sortOrder     Int            @default(0) @map("sort_order")
 
   school    School            @relation(fields: [schoolId], references: [id])
   grade     Grade             @relation(fields: [gradeId], references: [id])
   subject   Subject           @relation(fields: [subjectId], references: [id])
+  passage   Passage?          @relation(fields: [passageId], references: [id])
   responses AttemptResponse[]
 
   @@index([schoolId, gradeId, subjectId, status])
+  @@index([passageId])
   @@map("questions")
 }
 
@@ -295,8 +323,10 @@ model SubjectAttempt {
   startedAt       DateTime      @default(now()) @map("started_at")
   deadlineAt      DateTime      @map("deadline_at")
   submittedAt     DateTime?     @map("submitted_at")
-  score           Float?
-  maxScore        Float?
+  /** Count of correct answers (binary grading). */
+  score           Int?
+  /** Total questions in the attempt (= questionOrder length). */
+  maxScore        Int?
   autoSubmitted   Boolean       @default(false) @map("auto_submitted")
   unansweredCount Int           @default(0) @map("unanswered_count")
   createdAt       DateTime      @default(now()) @map("created_at")
@@ -320,9 +350,7 @@ model AttemptResponse {
   answer       Json?
   isCorrect    Boolean? @map("is_correct")
   needsReview  Boolean  @default(false) @map("needs_review")
-  aiScore      Float?   @map("ai_score")
   aiFeedback   String?  @map("ai_feedback")
-  manualScore  Float?   @map("manual_score")
   scoredById   String?  @map("scored_by_id")
   timeSpentMs  Int      @default(0) @map("time_spent_ms")
   answeredAt   DateTime @default(now()) @map("answered_at")

@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import { z } from 'zod';
+import bcrypt from 'bcryptjs';
 import multer from 'multer';
 import { parse } from 'csv-parse/sync';
 import { stringify } from 'csv-stringify/sync';
@@ -43,6 +44,45 @@ const studentSchema = z.object({
   gradeId: z.string().uuid(),
   isActive: z.boolean().optional().default(true),
 });
+
+const bulkIdsSchema = z
+  .array(z.string().uuid())
+  .min(1, 'Select at least one student')
+  .max(500, 'You can only update 500 students at a time');
+
+async function verifyAdminPassword(req: AuthedRequest, password: string): Promise<void> {
+  const schoolId = req.auth!.schoolId!;
+  const user = await prisma.user.findFirst({
+    where: { id: req.auth!.sub, schoolId, isActive: true },
+  });
+  if (!user) throw new AppError(401, 'Unauthorized');
+  const passwordOk = await bcrypt.compare(password, user.passwordHash);
+  if (!passwordOk) throw new AppError(403, 'Invalid password');
+}
+
+async function assertStudentIdsInSchool(schoolId: string, ids: string[]): Promise<string[]> {
+  const uniqueIds = [...new Set(ids)];
+  const found = await prisma.student.findMany({
+    where: { schoolId, id: { in: uniqueIds } },
+    select: { id: true },
+  });
+  if (found.length !== uniqueIds.length) {
+    throw new AppError(400, 'One or more students were not found');
+  }
+  return uniqueIds;
+}
+
+async function deleteStudentsWithAttempts(schoolId: string, ids: string[]): Promise<number> {
+  return prisma.$transaction(async (tx) => {
+    await tx.subjectAttempt.deleteMany({
+      where: { schoolId, studentId: { in: ids } },
+    });
+    const deleted = await tx.student.deleteMany({
+      where: { schoolId, id: { in: ids } },
+    });
+    return deleted.count;
+  });
+}
 
 studentsRouter.get('/samples/csv', (_req, res) => {
   const csv = stringify(
@@ -178,6 +218,76 @@ studentsRouter.post('/', validateBody(studentSchema), async (req: AuthedRequest,
   }
 });
 
+const bulkUpdateSchema = z
+  .object({
+    ids: bulkIdsSchema,
+    password: z.string().min(1, 'Password is required'),
+    confirm: z.literal(true),
+    gradeId: z.string().uuid().optional(),
+    schoolName: z.string().trim().max(200).nullable().optional(),
+    isActive: z.boolean().optional(),
+  })
+  .refine(
+    (body) => body.gradeId !== undefined || body.schoolName !== undefined || body.isActive !== undefined,
+    { message: 'Choose at least one field to update' },
+  );
+
+studentsRouter.post('/bulk-update', validateBody(bulkUpdateSchema), async (req: AuthedRequest, res, next) => {
+  try {
+    const schoolId = req.auth!.schoolId!;
+    const body = req.body as z.infer<typeof bulkUpdateSchema>;
+    await verifyAdminPassword(req, body.password);
+    const ids = await assertStudentIdsInSchool(schoolId, body.ids);
+
+    if (body.gradeId !== undefined) {
+      const grade = await prisma.grade.findFirst({ where: { id: body.gradeId, schoolId } });
+      if (!grade) throw new AppError(400, 'Invalid grade');
+    }
+
+    const result = await prisma.student.updateMany({
+      where: { schoolId, id: { in: ids } },
+      data: {
+        ...(body.gradeId !== undefined ? { gradeId: body.gradeId } : {}),
+        ...(body.schoolName !== undefined ? { schoolName: normalizeSchoolName(body.schoolName) } : {}),
+        ...(body.isActive !== undefined ? { isActive: body.isActive } : {}),
+      },
+    });
+    res.json({ updated: result.count });
+  } catch (err) {
+    next(err);
+  }
+});
+
+const bulkRemoveSchema = z.object({
+  ids: bulkIdsSchema,
+  password: z.string().min(1, 'Password is required'),
+  confirm: z.literal(true),
+  mode: z.enum(['deactivate', 'delete']),
+});
+
+studentsRouter.post('/bulk-remove', validateBody(bulkRemoveSchema), async (req: AuthedRequest, res, next) => {
+  try {
+    const schoolId = req.auth!.schoolId!;
+    const body = req.body as z.infer<typeof bulkRemoveSchema>;
+    await verifyAdminPassword(req, body.password);
+    const ids = await assertStudentIdsInSchool(schoolId, body.ids);
+
+    if (body.mode === 'deactivate') {
+      const result = await prisma.student.updateMany({
+        where: { schoolId, id: { in: ids } },
+        data: { isActive: false },
+      });
+      res.json({ mode: body.mode, affected: result.count });
+      return;
+    }
+
+    const affected = await deleteStudentsWithAttempts(schoolId, ids);
+    res.json({ mode: body.mode, affected });
+  } catch (err) {
+    next(err);
+  }
+});
+
 studentsRouter.patch('/:id', validateBody(studentSchema.partial()), async (req: AuthedRequest, res, next) => {
   try {
     const schoolId = req.auth!.schoolId!;
@@ -210,7 +320,7 @@ studentsRouter.delete('/:id', async (req: AuthedRequest, res, next) => {
     const schoolId = req.auth!.schoolId!;
     const existing = await prisma.student.findFirst({ where: { id: req.params.id, schoolId } });
     if (!existing) throw new AppError(404, 'Student not found');
-    await prisma.student.delete({ where: { id: existing.id } });
+    await deleteStudentsWithAttempts(schoolId, [existing.id]);
     res.json({ ok: true });
   } catch (err) {
     next(err);

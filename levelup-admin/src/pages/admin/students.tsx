@@ -5,18 +5,21 @@ import {
   Download,
   FileSpreadsheet,
   FileText,
+  FilterX,
   Loader2,
   Mail,
   Pencil,
   Phone,
   Plus,
   Search,
+  Trash2,
   Upload,
   UserCog,
   UserX,
+  X,
 } from 'lucide-react';
 import { toast } from 'sonner';
-import { API_URL, api } from '@/lib/api';
+import { API_URL, ApiError, api } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
 import { useDebounce } from '@/hooks/use-debounce';
 import { PageHeader } from '@/components/admin/page-header';
@@ -42,6 +45,16 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from '@/components/ui/alert-dialog';
 import {
   Sheet,
   SheetBody,
@@ -92,7 +105,7 @@ export function StudentsPage() {
   const fileRef = useRef<HTMLInputElement>(null);
 
   const [q, setQ] = useState('');
-  const debouncedQ = useDebounce(q, 400);
+  const debouncedQ = useDebounce(q, 1000);
   const searchQ = debouncedQ.trim();
   const [gradeFilter, setGradeFilter] = useState<string>('all');
   const [schoolFilter, setSchoolFilter] = useState<string>('all');
@@ -106,9 +119,23 @@ export function StudentsPage() {
   const [sampleDownload, setSampleDownload] = useState<'csv' | 'xlsx' | null>(null);
   const [deactivateTarget, setDeactivateTarget] = useState<Student | null>(null);
 
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
+  const [bulkEditOpen, setBulkEditOpen] = useState(false);
+  const [bulkRemoveOpen, setBulkRemoveOpen] = useState(false);
+  const [bulkPassword, setBulkPassword] = useState('');
+  const [bulkGradeId, setBulkGradeId] = useState('none');
+  const [bulkSchoolMode, setBulkSchoolMode] = useState<'none' | 'set'>('none');
+  const [bulkSchoolName, setBulkSchoolName] = useState('');
+  const [bulkStatus, setBulkStatus] = useState<'none' | 'active' | 'inactive'>('none');
+  const [bulkRemoveMode, setBulkRemoveMode] = useState<'deactivate' | 'delete'>('deactivate');
+
   useEffect(() => {
     setPage(1);
   }, [searchQ]);
+
+  useEffect(() => {
+    setSelectedIds(new Set());
+  }, [searchQ, gradeFilter, schoolFilter, page, limit]);
 
   const grades = useQuery({
     queryKey: ['grades'],
@@ -210,6 +237,122 @@ export function StudentsPage() {
     onError: (e: Error) => toast.error(e.message || 'Update failed'),
   });
 
+  const pageStudents = students.data?.students ?? [];
+  const selectedCount = selectedIds.size;
+  const pageIds = useMemo(() => pageStudents.map((s) => s.id), [pageStudents]);
+  const allPageSelected = pageIds.length > 0 && pageIds.every((id) => selectedIds.has(id));
+  const somePageSelected = pageIds.some((id) => selectedIds.has(id));
+
+  function clearSelection() {
+    setSelectedIds(new Set());
+  }
+
+  function toggleRow(id: string) {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }
+
+  function togglePage() {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (allPageSelected) {
+        for (const id of pageIds) next.delete(id);
+      } else {
+        for (const id of pageIds) next.add(id);
+      }
+      return next;
+    });
+  }
+
+  function resetBulkEditForm() {
+    setBulkPassword('');
+    setBulkGradeId('none');
+    setBulkSchoolMode('none');
+    setBulkSchoolName('');
+    setBulkStatus('none');
+  }
+
+  function resetBulkRemoveForm() {
+    setBulkPassword('');
+    setBulkRemoveMode('deactivate');
+  }
+
+  function openBulkEdit() {
+    resetBulkEditForm();
+    setBulkEditOpen(true);
+  }
+
+  function openBulkRemove() {
+    resetBulkRemoveForm();
+    setBulkRemoveOpen(true);
+  }
+
+  const bulkHasChanges =
+    bulkGradeId !== 'none' || bulkSchoolMode === 'set' || bulkStatus !== 'none';
+
+  const bulkUpdateMut = useMutation({
+    mutationFn: () => {
+      const body: Record<string, unknown> = {
+        ids: [...selectedIds],
+        password: bulkPassword,
+        confirm: true,
+      };
+      if (bulkGradeId !== 'none') body.gradeId = bulkGradeId;
+      if (bulkSchoolMode === 'set') body.schoolName = bulkSchoolName.trim() || null;
+      if (bulkStatus === 'active') body.isActive = true;
+      if (bulkStatus === 'inactive') body.isActive = false;
+      return api<{ updated: number }>('/api/students/bulk-update', {
+        method: 'POST',
+        token,
+        body: JSON.stringify(body),
+      });
+    },
+    onSuccess: (data) => {
+      toast.success(`Updated ${data.updated} student${data.updated === 1 ? '' : 's'}`);
+      qc.invalidateQueries({ queryKey: ['students'] });
+      qc.invalidateQueries({ queryKey: ['student-school-names'] });
+      setBulkEditOpen(false);
+      resetBulkEditForm();
+      clearSelection();
+    },
+    onError: (e: Error) => {
+      toast.error(e instanceof ApiError && e.status === 403 ? 'Invalid password' : e.message || 'Bulk update failed');
+    },
+  });
+
+  const bulkRemoveMut = useMutation({
+    mutationFn: () =>
+      api<{ mode: 'deactivate' | 'delete'; affected: number }>('/api/students/bulk-remove', {
+        method: 'POST',
+        token,
+        body: JSON.stringify({
+          ids: [...selectedIds],
+          password: bulkPassword,
+          confirm: true,
+          mode: bulkRemoveMode,
+        }),
+      }),
+    onSuccess: (data) => {
+      toast.success(
+        data.mode === 'delete'
+          ? `Deleted ${data.affected} student${data.affected === 1 ? '' : 's'}`
+          : `Deactivated ${data.affected} student${data.affected === 1 ? '' : 's'}`,
+      );
+      qc.invalidateQueries({ queryKey: ['students'] });
+      qc.invalidateQueries({ queryKey: ['student-school-names'] });
+      setBulkRemoveOpen(false);
+      resetBulkRemoveForm();
+      clearSelection();
+    },
+    onError: (e: Error) => {
+      toast.error(e instanceof ApiError && e.status === 403 ? 'Invalid password' : e.message || 'Bulk remove failed');
+    },
+  });
+
   function openCreate() {
     setForm({
       ...emptyForm,
@@ -275,6 +418,32 @@ export function StudentsPage() {
 
   const columns = useMemo<Column<Student>[]>(
     () => [
+      {
+        key: 'select',
+        header: (
+          <input
+            type="checkbox"
+            className="size-4 rounded border-border"
+            checked={allPageSelected}
+            ref={(el) => {
+              if (el) el.indeterminate = somePageSelected && !allPageSelected;
+            }}
+            onChange={togglePage}
+            aria-label="Select all on this page"
+          />
+        ),
+        className: 'w-10',
+        cell: (s) => (
+          <input
+            type="checkbox"
+            className="size-4 rounded border-border"
+            checked={selectedIds.has(s.id)}
+            onChange={() => toggleRow(s.id)}
+            onClick={(e) => e.stopPropagation()}
+            aria-label={`Select ${s.name}`}
+          />
+        ),
+      },
       {
         key: 'student',
         header: 'Student',
@@ -359,7 +528,7 @@ export function StudentsPage() {
         ),
       },
     ],
-    [toggleMut],
+    [selectedIds, allPageSelected, somePageSelected, toggleMut],
   );
 
   function onCreate(e: FormEvent) {
@@ -496,7 +665,49 @@ export function StudentsPage() {
             </SelectGroup>
           </SelectContent>
         </Select>
+        <Button
+          type="button"
+          variant="outline"
+          size="icon"
+          className="h-10 w-10 shrink-0"
+          disabled={!q && gradeFilter === 'all' && schoolFilter === 'all'}
+          title="Clear filters"
+          aria-label="Clear filters"
+          onClick={() => {
+            setQ('');
+            setGradeFilter('all');
+            setSchoolFilter('all');
+            setPage(1);
+          }}
+        >
+          <FilterX className="h-4 w-4" />
+        </Button>
       </div>
+
+      {selectedCount > 0 ? (
+        <div className="mb-4 flex flex-col gap-3 rounded-xl border border-border bg-muted/40 px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
+          <p className="text-sm font-medium">
+            {selectedCount.toLocaleString()} selected
+            {somePageSelected && !allPageSelected ? (
+              <span className="font-normal text-muted-foreground"> · partial page</span>
+            ) : null}
+          </p>
+          <div className="flex flex-wrap gap-2">
+            <Button size="sm" variant="outline" onClick={clearSelection}>
+              <X className="h-4 w-4" />
+              Clear
+            </Button>
+            <Button size="sm" variant="secondary" onClick={openBulkEdit}>
+              <Pencil className="h-4 w-4" />
+              Edit selected
+            </Button>
+            <Button size="sm" variant="destructive" onClick={openBulkRemove}>
+              <Trash2 className="h-4 w-4" />
+              Remove selected
+            </Button>
+          </div>
+        </div>
+      ) : null}
 
       {students.isError ? (
         <RetryBlock
@@ -779,6 +990,204 @@ export function StudentsPage() {
           if (deactivateTarget) toggleMut.mutate(deactivateTarget);
         }}
       />
+
+      <AlertDialog
+        open={bulkEditOpen}
+        onOpenChange={(open) => {
+          if (bulkUpdateMut.isPending) return;
+          setBulkEditOpen(open);
+          if (!open) resetBulkEditForm();
+        }}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Edit {selectedCount} student{selectedCount === 1 ? '' : 's'}?</AlertDialogTitle>
+            <AlertDialogDescription>
+              Only fields you change will be applied. Enter your admin password to confirm — nothing runs until the
+              password is verified.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <div className="flex flex-col gap-4 py-1">
+            <div className="flex flex-col gap-2">
+              <Label>Grade</Label>
+              <Select value={bulkGradeId} onValueChange={setBulkGradeId}>
+                <SelectTrigger>
+                  <SelectValue placeholder="No change" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectGroup>
+                    <SelectItem value="none">No change</SelectItem>
+                    {activeGrades.map((g) => (
+                      <SelectItem key={g.id} value={g.id}>
+                        {g.label}
+                      </SelectItem>
+                    ))}
+                  </SelectGroup>
+                </SelectContent>
+              </Select>
+            </div>
+            <div className="flex flex-col gap-2">
+              <Label>School name</Label>
+              <Select
+                value={bulkSchoolMode}
+                onValueChange={(v) => setBulkSchoolMode(v as 'none' | 'set')}
+              >
+                <SelectTrigger>
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectGroup>
+                    <SelectItem value="none">No change</SelectItem>
+                    <SelectItem value="set">Set school name</SelectItem>
+                  </SelectGroup>
+                </SelectContent>
+              </Select>
+              {bulkSchoolMode === 'set' ? (
+                <Input
+                  value={bulkSchoolName}
+                  onChange={(e) => setBulkSchoolName(e.target.value)}
+                  placeholder="Leave empty to clear"
+                  maxLength={200}
+                  disabled={bulkUpdateMut.isPending}
+                />
+              ) : null}
+            </div>
+            <div className="flex flex-col gap-2">
+              <Label>Status</Label>
+              <Select
+                value={bulkStatus}
+                onValueChange={(v) => setBulkStatus(v as 'none' | 'active' | 'inactive')}
+              >
+                <SelectTrigger>
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectGroup>
+                    <SelectItem value="none">No change</SelectItem>
+                    <SelectItem value="active">Active</SelectItem>
+                    <SelectItem value="inactive">Inactive</SelectItem>
+                  </SelectGroup>
+                </SelectContent>
+              </Select>
+            </div>
+            <div className="flex flex-col gap-2">
+              <Label htmlFor="bulk-edit-password">Admin password</Label>
+              <Input
+                id="bulk-edit-password"
+                type="password"
+                name="bulk-edit-confirm-x"
+                autoComplete="new-password"
+                value={bulkPassword}
+                disabled={bulkUpdateMut.isPending}
+                onChange={(e) => setBulkPassword(e.target.value)}
+                onKeyDown={(e) => {
+                  if (
+                    e.key === 'Enter' &&
+                    bulkPassword.trim() &&
+                    bulkHasChanges &&
+                    !bulkUpdateMut.isPending
+                  ) {
+                    e.preventDefault();
+                    bulkUpdateMut.mutate();
+                  }
+                }}
+              />
+            </div>
+          </div>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={bulkUpdateMut.isPending}>Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              disabled={!bulkPassword.trim() || !bulkHasChanges || bulkUpdateMut.isPending}
+              onClick={(e) => {
+                e.preventDefault();
+                bulkUpdateMut.mutate();
+              }}
+            >
+              {bulkUpdateMut.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
+              Apply changes
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
+      <AlertDialog
+        open={bulkRemoveOpen}
+        onOpenChange={(open) => {
+          if (bulkRemoveMut.isPending) return;
+          setBulkRemoveOpen(open);
+          if (!open) resetBulkRemoveForm();
+        }}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Remove {selectedCount} student{selectedCount === 1 ? '' : 's'}?</AlertDialogTitle>
+            <AlertDialogDescription>
+              Choose whether to deactivate or permanently delete the selected students. Enter your admin password to
+              continue — nothing happens until the password is verified.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <div className="flex flex-col gap-4 py-1">
+            <div className="flex flex-col gap-2">
+              <Label>Action</Label>
+              <Select
+                value={bulkRemoveMode}
+                onValueChange={(v) => setBulkRemoveMode(v as 'deactivate' | 'delete')}
+              >
+                <SelectTrigger>
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectGroup>
+                    <SelectItem value="deactivate">Deactivate — cannot sign in</SelectItem>
+                    <SelectItem value="delete">Permanently delete — removes attempts too</SelectItem>
+                  </SelectGroup>
+                </SelectContent>
+              </Select>
+              {bulkRemoveMode === 'delete' ? (
+                <p className="text-xs text-destructive">
+                  This cannot be undone. Assessment attempts and responses for these students will also be deleted.
+                </p>
+              ) : (
+                <p className="text-xs text-muted-foreground">
+                  Students stay in the list but cannot sign in until activated again.
+                </p>
+              )}
+            </div>
+            <div className="flex flex-col gap-2">
+              <Label htmlFor="bulk-remove-password">Admin password</Label>
+              <Input
+                id="bulk-remove-password"
+                type="password"
+                name="bulk-remove-confirm-x"
+                autoComplete="new-password"
+                value={bulkPassword}
+                disabled={bulkRemoveMut.isPending}
+                onChange={(e) => setBulkPassword(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && bulkPassword.trim() && !bulkRemoveMut.isPending) {
+                    e.preventDefault();
+                    bulkRemoveMut.mutate();
+                  }
+                }}
+              />
+            </div>
+          </div>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={bulkRemoveMut.isPending}>Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              variant="destructive"
+              disabled={!bulkPassword.trim() || bulkRemoveMut.isPending}
+              onClick={(e) => {
+                e.preventDefault();
+                bulkRemoveMut.mutate();
+              }}
+            >
+              {bulkRemoveMut.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
+              {bulkRemoveMode === 'delete' ? 'Delete permanently' : 'Deactivate'}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
 
       <ConfirmDialog
         open={sampleDownload != null}

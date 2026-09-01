@@ -14,6 +14,8 @@ const envSchema = z.object({
   OPENROUTER_API_KEY: z.string().optional().default(''),
   OPENROUTER_MODEL: z.string().default('openai/gpt-4o-mini'),
   STORAGE_PROVIDER: z.enum(['local', 's3']).default('local'),
+  /** Loopback CloudBeaver origin; the API proxies /cloudbeaver to this. */
+  CLOUDBEAVER_UPSTREAM: z.string().url().default('http://127.0.0.1:8979'),
 });
 
 export type Env = z.infer<typeof envSchema>;

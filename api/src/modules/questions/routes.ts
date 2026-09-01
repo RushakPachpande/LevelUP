@@ -8,9 +8,10 @@ import { QuestionType, QuestionStatus } from '@prisma/client';
 import { prisma } from '../../lib/prisma.js';
 import { AppError } from '../../lib/errors.js';
 import { validateBody } from '../../middleware/validate.js';
-import { AuthedRequest, requireAuth, requireAdmin } from '../../middleware/auth.js';
+import { AuthedRequest, requireAuth, requireStaff } from '../../middleware/auth.js';
 import { assessmentSlug, storage, subjectCodeSegment } from '../../lib/storage.js';
 import { UPLOAD_LIMITS } from '../../lib/upload-limits.js';
+import { assertComprehensionQuestion, assertPassageBody } from '../../lib/passage.js';
 
 const imageUpload = multer({
   storage: multer.memoryStorage(),
@@ -33,6 +34,14 @@ const questionSchema = z.object({
   explanation: z.string().optional().nullable(),
   tags: z.array(z.string()).optional().default([]),
   status: z.nativeEnum(QuestionStatus).optional().default('active'),
+  passageId: z.string().uuid().nullable().optional(),
+  sortOrder: z.number().int().optional(),
+  passage: z
+    .object({
+      title: z.string().max(200).nullable().optional(),
+      body: z.string(),
+    })
+    .optional(),
 });
 
 async function assertGradeSubjectContext(
@@ -60,6 +69,61 @@ async function assertGradeSubjectContext(
   }
 }
 
+async function resolvePassageId(params: {
+  schoolId: string;
+  gradeId: string;
+  subjectId: string;
+  type: QuestionType;
+  passageId?: string | null;
+  passage?: { title?: string | null; body: string };
+}): Promise<string | null> {
+  if (params.type !== 'comprehension_mcq') {
+    return null;
+  }
+  if (params.passageId) {
+    const existing = await prisma.passage.findFirst({
+      where: {
+        id: params.passageId,
+        schoolId: params.schoolId,
+        gradeId: params.gradeId,
+        subjectId: params.subjectId,
+      },
+    });
+    if (!existing) throw new AppError(400, 'Passage not found for this grade and subject');
+    if (params.passage?.body) {
+      const body = assertPassageBody(params.passage.body);
+      await prisma.passage.update({
+        where: { id: existing.id },
+        data: { body, title: params.passage.title?.trim() || existing.title },
+      });
+    }
+    return existing.id;
+  }
+  if (!params.passage?.body) {
+    throw new AppError(400, 'Provide a passage or choose an existing one');
+  }
+  const body = assertPassageBody(params.passage.body);
+  const created = await prisma.passage.create({
+    data: {
+      schoolId: params.schoolId,
+      gradeId: params.gradeId,
+      subjectId: params.subjectId,
+      title: params.passage.title?.trim() || null,
+      body,
+    },
+  });
+  return created.id;
+}
+
+async function nextSortOrder(passageId: string | null): Promise<number> {
+  if (!passageId) return 0;
+  const agg = await prisma.question.aggregate({
+    where: { passageId },
+    _max: { sortOrder: true },
+  });
+  return (agg._max.sortOrder ?? -1) + 1;
+}
+
 const QUESTION_TYPE_VALUES = Object.values(QuestionType);
 const OPTION_IDS = ['a', 'b', 'c', 'd', 'e', 'f'] as const;
 const SAMPLE_HEADERS = [
@@ -75,6 +139,8 @@ const SAMPLE_HEADERS = [
   'option6',
   'correctAnswer',
   'stemImageUrl',
+  'passageTitle',
+  'passageBody',
 ] as const;
 
 type ImportRow = {
@@ -92,6 +158,8 @@ type ImportRow = {
   options?: string;
   correctAnswer?: string;
   stemImageUrl?: string;
+  passageTitle?: string;
+  passageBody?: string;
 };
 
 function cellStr(value: unknown): string {
@@ -189,7 +257,16 @@ function buildQuestionFromImportRow(row: ImportRow): {
     return { type, content, correctAnswer: ids };
   }
 
-  // Choice types: single_mcq, multiple_mcq, true_false, image_mcq
+  if (type === 'comprehension_mcq') {
+    if (options.length !== 4) {
+      throw new Error('comprehension_mcq needs exactly 4 options in option1–option4');
+    }
+    if (!(row.passageBody ?? '').trim()) {
+      throw new Error('comprehension_mcq requires passageBody');
+    }
+  }
+
+  // Choice types: single_mcq, multiple_mcq, true_false, image_mcq, comprehension_mcq
   if (options.length < 2) {
     throw new Error(`${type} needs at least 2 options in option1–option6`);
   }
@@ -229,8 +306,13 @@ function rowFromRecord(obj: Record<string, string>): ImportRow {
     options: obj.options,
     correctAnswer: obj.correctAnswer,
     stemImageUrl: obj.stemImageUrl,
+    passageTitle: obj.passageTitle,
+    passageBody: obj.passageBody,
   };
 }
+
+const SAMPLE_COMPREHENSION_PASSAGE =
+  'Solar energy is a renewable source of energy. It comes from the Sun and can be used to generate electricity without burning coal.';
 
 questionsRouter.get('/samples/csv', (_req, res) => {
   const csv = stringify(
@@ -248,6 +330,40 @@ questionsRouter.get('/samples/csv', (_req, res) => {
         option6: '',
         correctAnswer: 'A person, place, or thing',
         stemImageUrl: '',
+        passageTitle: '',
+        passageBody: '',
+      },
+      {
+        gradeLevel: 5,
+        subjectCode: 'english',
+        type: 'comprehension_mcq',
+        text: 'What is the main advantage of solar energy?',
+        option1: 'It requires coal',
+        option2: 'It is renewable',
+        option3: 'It produces oil',
+        option4: 'It works only at night',
+        option5: '',
+        option6: '',
+        correctAnswer: 'It is renewable',
+        stemImageUrl: '',
+        passageTitle: 'Solar energy',
+        passageBody: SAMPLE_COMPREHENSION_PASSAGE,
+      },
+      {
+        gradeLevel: 5,
+        subjectCode: 'english',
+        type: 'comprehension_mcq',
+        text: 'According to the passage, solar energy comes from:',
+        option1: 'Wind',
+        option2: 'Water',
+        option3: 'The Sun',
+        option4: 'Coal',
+        option5: '',
+        option6: '',
+        correctAnswer: 'The Sun',
+        stemImageUrl: '',
+        passageTitle: 'Solar energy',
+        passageBody: SAMPLE_COMPREHENSION_PASSAGE,
       },
     ],
     { header: true, columns: [...SAMPLE_HEADERS] },
@@ -274,6 +390,7 @@ questionsRouter.get('/samples/xlsx', async (_req, res, next) => {
       '4. Sample rows below use grade 5 / english only as examples — change them before importing elsewhere.',
       '5. Put each choice in its own column (option1–option6). Leave unused option cells blank.',
       '6. correctAnswer rules depend on type (see below). Match option text exactly when required.',
+      '7. For comprehension_mcq, fill passageTitle (optional) and passageBody. Repeat the same passageBody on every related row so they share one passage.',
       '',
       'Type fill rules',
       '• single_mcq / image_mcq — Fill ≥2 options. correctAnswer = exact text of the one correct option. Optional stemImageUrl for a question image.',
@@ -282,6 +399,7 @@ questionsRouter.get('/samples/xlsx', async (_req, res, next) => {
       '• numerical — Leave options blank. correctAnswer = the number (e.g. 42).',
       '• short_text / long_text — Leave options blank. correctAnswer = reference answer text.',
       '• image_selection — Put image URLs in option1–option6 (≥2). Labels become A, B, C… correctAnswer = ids (a|c) or 1-based indexes (1|3).',
+      '• comprehension_mcq — Fill exactly 4 options. correctAnswer = exact text of the correct option. Set passageTitle (optional) and passageBody. Rows with the same passageBody share one passage.',
       '',
       'Delete or edit the sample example rows so they match your target grade/subject before importing.',
       'Import accepts this Excel file (or CSV with the same columns). Legacy pipe-separated "options" column is still accepted if present.',
@@ -303,7 +421,12 @@ questionsRouter.get('/samples/xlsx', async (_req, res, next) => {
     ws.columns = SAMPLE_HEADERS.map((header) => ({
       header,
       key: header,
-      width: header === 'text' || header === 'correctAnswer' || header.startsWith('option') ? 28 : 14,
+      width:
+        header === 'passageBody'
+          ? 48
+          : header === 'text' || header === 'correctAnswer' || header.startsWith('option')
+            ? 28
+            : 14,
     }));
     ws.getRow(1).font = { bold: true };
     ws.views = [{ state: 'frozen', ySplit: 1 }];
@@ -322,6 +445,8 @@ questionsRouter.get('/samples/xlsx', async (_req, res, next) => {
         option6: '',
         correctAnswer: 'A person, place, or thing',
         stemImageUrl: '',
+        passageTitle: '',
+        passageBody: '',
       },
       {
         gradeLevel: 5,
@@ -336,6 +461,8 @@ questionsRouter.get('/samples/xlsx', async (_req, res, next) => {
         option6: '',
         correctAnswer: 'Red|Blue|Yellow',
         stemImageUrl: '',
+        passageTitle: '',
+        passageBody: '',
       },
       {
         gradeLevel: 5,
@@ -350,6 +477,8 @@ questionsRouter.get('/samples/xlsx', async (_req, res, next) => {
         option6: '',
         correctAnswer: 'True',
         stemImageUrl: '',
+        passageTitle: '',
+        passageBody: '',
       },
       {
         gradeLevel: 5,
@@ -364,6 +493,8 @@ questionsRouter.get('/samples/xlsx', async (_req, res, next) => {
         option6: '',
         correctAnswer: '42',
         stemImageUrl: '',
+        passageTitle: '',
+        passageBody: '',
       },
       {
         gradeLevel: 5,
@@ -378,6 +509,40 @@ questionsRouter.get('/samples/xlsx', async (_req, res, next) => {
         option6: '',
         correctAnswer: 'Paris',
         stemImageUrl: '',
+        passageTitle: '',
+        passageBody: '',
+      },
+      {
+        gradeLevel: 5,
+        subjectCode: 'english',
+        type: 'comprehension_mcq',
+        text: 'What is the main advantage of solar energy?',
+        option1: 'It requires coal',
+        option2: 'It is renewable',
+        option3: 'It produces oil',
+        option4: 'It works only at night',
+        option5: '',
+        option6: '',
+        correctAnswer: 'It is renewable',
+        stemImageUrl: '',
+        passageTitle: 'Solar energy',
+        passageBody: SAMPLE_COMPREHENSION_PASSAGE,
+      },
+      {
+        gradeLevel: 5,
+        subjectCode: 'english',
+        type: 'comprehension_mcq',
+        text: 'According to the passage, solar energy comes from:',
+        option1: 'Wind',
+        option2: 'Water',
+        option3: 'The Sun',
+        option4: 'Coal',
+        option5: '',
+        option6: '',
+        correctAnswer: 'The Sun',
+        stemImageUrl: '',
+        passageTitle: 'Solar energy',
+        passageBody: SAMPLE_COMPREHENSION_PASSAGE,
       },
     ];
     for (const example of examples) {
@@ -397,6 +562,7 @@ questionsRouter.get('/samples/xlsx', async (_req, res, next) => {
       long_text: 'Long text',
       image_mcq: 'Image multiple choice',
       image_selection: 'Image selection',
+      comprehension_mcq: 'Reading comprehension',
     };
     QUESTION_TYPE_VALUES.forEach((value, i) => {
       typesSheet.getCell(`A${i + 2}`).value = value;
@@ -426,7 +592,7 @@ questionsRouter.get('/samples/xlsx', async (_req, res, next) => {
   }
 });
 
-questionsRouter.use(requireAuth, requireAdmin);
+questionsRouter.use(requireAuth, requireStaff);
 
 questionsRouter.get('/', async (req: AuthedRequest, res, next) => {
   try {
@@ -454,13 +620,63 @@ questionsRouter.get('/', async (req: AuthedRequest, res, next) => {
       prisma.question.count({ where }),
       prisma.question.findMany({
         where,
-        include: { grade: true, subject: true },
+        include: { grade: true, subject: true, passage: true },
         orderBy: { updatedAt: 'desc' },
         skip: (page - 1) * limit,
         take: limit,
       }),
     ]);
     res.json({ questions, total, page, limit });
+  } catch (err) {
+    next(err);
+  }
+});
+
+questionsRouter.get('/passages', async (req: AuthedRequest, res, next) => {
+  try {
+    const schoolId = req.auth!.schoolId!;
+    const gradeId = String(req.query.gradeId ?? '');
+    const subjectId = String(req.query.subjectId ?? '');
+    if (!gradeId || !subjectId) throw new AppError(400, 'gradeId and subjectId are required');
+    const passages = await prisma.passage.findMany({
+      where: { schoolId, gradeId, subjectId },
+      orderBy: { updatedAt: 'desc' },
+      include: { _count: { select: { questions: true } } },
+    });
+    res.json({ passages });
+  } catch (err) {
+    next(err);
+  }
+});
+
+questionsRouter.post('/passages', validateBody(z.object({
+  gradeId: z.string().uuid(),
+  subjectId: z.string().uuid(),
+  assessmentId: z.string().uuid().optional(),
+  title: z.string().max(200).nullable().optional(),
+  body: z.string(),
+})), async (req: AuthedRequest, res, next) => {
+  try {
+    const schoolId = req.auth!.schoolId!;
+    const data = req.body as {
+      gradeId: string;
+      subjectId: string;
+      assessmentId?: string;
+      title?: string | null;
+      body: string;
+    };
+    await assertGradeSubjectContext(schoolId, data.gradeId, data.subjectId, data.assessmentId);
+    const body = assertPassageBody(data.body);
+    const passage = await prisma.passage.create({
+      data: {
+        schoolId,
+        gradeId: data.gradeId,
+        subjectId: data.subjectId,
+        title: data.title?.trim() || null,
+        body,
+      },
+    });
+    res.status(201).json({ passage });
   } catch (err) {
     next(err);
   }
@@ -473,7 +689,22 @@ questionsRouter.post('/', validateBody(questionSchema), async (req: AuthedReques
     const text = typeof data.content?.text === 'string' ? data.content.text.trim() : '';
     if (!text) throw new AppError(400, 'Question text is required');
     await assertGradeSubjectContext(schoolId, data.gradeId, data.subjectId, data.assessmentId);
-    const { assessmentId: _assessmentId, ...createData } = data;
+    const { assessmentId: _assessmentId, passage, ...createData } = data;
+    const passageId = await resolvePassageId({
+      schoolId,
+      gradeId: createData.gradeId,
+      subjectId: createData.subjectId,
+      type: createData.type,
+      passageId: createData.passageId,
+      passage,
+    });
+    assertComprehensionQuestion({
+      type: createData.type,
+      passageId,
+      content: createData.content,
+      correctAnswer: createData.correctAnswer,
+    });
+    const sortOrder = createData.sortOrder ?? (await nextSortOrder(passageId));
     const question = await prisma.question.create({
       data: {
         schoolId,
@@ -486,8 +717,10 @@ questionsRouter.post('/', validateBody(questionSchema), async (req: AuthedReques
         tags: createData.tags,
         status: createData.status,
         createdById: req.auth!.sub,
+        passageId,
+        sortOrder,
       },
-      include: { grade: true, subject: true },
+      include: { grade: true, subject: true, passage: true },
     });
     res.status(201).json({ question });
   } catch (err) {
@@ -504,15 +737,35 @@ questionsRouter.patch('/:id', validateBody(questionSchema.partial()), async (req
     const gradeId = body.gradeId ?? existing.gradeId;
     const subjectId = body.subjectId ?? existing.subjectId;
     await assertGradeSubjectContext(schoolId, gradeId, subjectId, body.assessmentId);
-    const { assessmentId: _assessmentId, ...patchData } = body;
+    const { assessmentId: _assessmentId, passage, ...patchData } = body;
+    const type = patchData.type ?? existing.type;
+    const passageId = await resolvePassageId({
+      schoolId,
+      gradeId,
+      subjectId,
+      type,
+      passageId: patchData.passageId !== undefined ? patchData.passageId : existing.passageId,
+      passage,
+    });
+    const content = (patchData.content ?? existing.content) as Record<string, unknown>;
+    const correctAnswer =
+      patchData.correctAnswer !== undefined ? patchData.correctAnswer : existing.correctAnswer;
+    assertComprehensionQuestion({ type, passageId, content, correctAnswer });
     const question = await prisma.question.update({
       where: { id: existing.id },
       data: {
-        ...patchData,
+        gradeId,
+        subjectId,
+        type,
         content: patchData.content as object | undefined,
         correctAnswer: patchData.correctAnswer as object | undefined,
+        explanation: patchData.explanation,
+        tags: patchData.tags,
+        status: patchData.status,
+        passageId,
+        sortOrder: patchData.sortOrder,
       },
-      include: { grade: true, subject: true },
+      include: { grade: true, subject: true, passage: true },
     });
     res.json({ question });
   } catch (err) {
@@ -682,9 +935,33 @@ questionsRouter.post('/import', importUpload.single('file'), async (req: AuthedR
 
     let created = 0;
     const errors: string[] = [];
+    const passageCache = new Map<string, string>();
     for (const [i, row] of rows.entries()) {
       try {
         const built = buildQuestionFromImportRow(row);
+        let passageId: string | null = null;
+        if (built.type === 'comprehension_mcq') {
+          const body = assertPassageBody(row.passageBody ?? '');
+          const title = (row.passageTitle ?? '').trim() || null;
+          const key = `${title ?? ''}::${body}`;
+          const cached = passageCache.get(key);
+          if (cached) {
+            passageId = cached;
+          } else {
+            const createdPassage = await prisma.passage.create({
+              data: { schoolId, gradeId, subjectId, title, body },
+            });
+            passageId = createdPassage.id;
+            passageCache.set(key, passageId);
+          }
+        }
+        assertComprehensionQuestion({
+          type: built.type,
+          passageId,
+          content: built.content,
+          correctAnswer: built.correctAnswer,
+        });
+        const sortOrder = await nextSortOrder(passageId);
         await prisma.question.create({
           data: {
             schoolId,
@@ -694,6 +971,8 @@ questionsRouter.post('/import', importUpload.single('file'), async (req: AuthedR
             content: built.content as object,
             correctAnswer: built.correctAnswer as object | undefined,
             createdById: req.auth!.sub,
+            passageId,
+            sortOrder,
           },
         });
         created++;
