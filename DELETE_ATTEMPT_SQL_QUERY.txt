@@ -1,0 +1,21 @@
+---------------------------------------------------------------------
+-- CHECK
+SELECT id, status, auto_submitted, student_id, assessment_id, subject_id
+FROM subject_attempts
+WHERE student_id = '8df3710b-f73b-478b-a561-9646a0896bdc'
+  AND assessment_id = '7b63d410-5550-4008-8ead-3a4fbe95382f'
+  AND subject_id = '9c7b2b23-1181-4391-8da8-7a24695637f7';
+----
+-- DELETE
+DELETE FROM subject_attempts
+WHERE student_id = '8df3710b-f73b-478b-a561-9646a0896bdc'
+  AND assessment_id = '7b63d410-5550-4008-8ead-3a4fbe95382f'
+  AND subject_id = '9c7b2b23-1181-4391-8da8-7a24695637f7';
+----
+-- UPDATE
+UPDATE students
+SET status = 'not_started'
+WHERE id = '8df3710b-f73b-478b-a561-9646a0896bdc'
+  AND status = 'in_progress';
+
+---------------------------------------------------------------------

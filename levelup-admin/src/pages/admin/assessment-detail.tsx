@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowLeft, FileQuestion, Loader2, Power, PowerOff, Trash2 } from 'lucide-react';
+import { ArrowLeft, ClipboardList, FileQuestion, Loader2, Power, PowerOff, Trash2 } from 'lucide-react';
 import { toast } from 'sonner';
 import { api } from '@/lib/api';
 import { useAuth } from '@/lib/auth';
@@ -104,6 +104,12 @@ export function AssessmentDetailPage() {
           a ? (
             <>
               <Badge tone={assessmentStatusTone(a.status)}>{assessmentStatusLabel(a.status)}</Badge>
+              <Button size="sm" variant="outline" asChild>
+                <Link to={`/admin/assessments/${a.id}/responses`}>
+                  <ClipboardList className="h-4 w-4" />
+                  Responses
+                </Link>
+              </Button>
               {a.status === 'draft' || a.status === 'closed' ? (
                 <Button size="sm" disabled={statusMut.isPending} onClick={() => setStatusConfirm('publish')}>
                   {statusMut.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Power className="h-4 w-4" />}

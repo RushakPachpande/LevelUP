@@ -4,7 +4,9 @@
   "description": "Root helpers only. Install and run api/, levelup-client/ and levelup-admin/ separately — no npm workspaces.",
   "scripts": {
     "db:up": "docker compose up -d db",
-    "db:down": "docker compose down"
+    "db:down": "docker compose down",
+    "db:stack:up": "docker compose -f docker-compose.yml -f docker-compose-cloudbeaver.yml up -d",
+    "db:stack:down": "docker compose -f docker-compose.yml -f docker-compose-cloudbeaver.yml down"
   },
   "engines": {
     "node": ">=18 <=24"
