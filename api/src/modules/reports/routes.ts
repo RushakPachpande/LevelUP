@@ -5,9 +5,11 @@ import { verifyAdminPassword } from '../../lib/verify-admin-password.js';
 import { AppError } from '../../lib/errors.js';
 import { validateBody } from '../../middleware/validate.js';
 import { AuthedRequest, requireAuth, requireAdmin, requireStaff } from '../../middleware/auth.js';
+import { deleteSubjectAttemptForReattempt } from '../../lib/attempt-lifecycle.js';
 import {
   getFilters,
   getStudentReport,
+  listAssessmentAttempts,
   listReports,
   streamExportWorkbook,
   type ReportListType,
@@ -158,6 +160,51 @@ reportsRouter.get('/student/:studentId', async (req: AuthedRequest, res, next) =
     next(err);
   }
 });
+
+reportsRouter.get('/assessment-attempts', async (req: AuthedRequest, res, next) => {
+  try {
+    const assessmentId = req.query.assessmentId ? String(req.query.assessmentId) : '';
+    if (!assessmentId) throw new AppError(400, 'assessmentId is required');
+    const data = await listAssessmentAttempts(req.auth!.schoolId!, {
+      assessmentId,
+      subjectId: req.query.subjectId ? String(req.query.subjectId) : undefined,
+      q: req.query.q ? String(req.query.q) : undefined,
+    });
+    res.json(data);
+  } catch (err) {
+    next(err);
+  }
+});
+
+reportsRouter.delete(
+  '/attempts/:attemptId',
+  requireAdmin,
+  validateBody(
+    z.object({
+      password: z.string().min(1, 'Password is required'),
+      confirm: z.literal(true),
+    }),
+  ),
+  async (req: AuthedRequest, res, next) => {
+    try {
+      const schoolId = req.auth!.schoolId!;
+      const { password } = req.body as { password: string; confirm: true };
+      await verifyAdminPassword(req, password);
+
+      const deleted = await deleteSubjectAttemptForReattempt(schoolId, req.params.attemptId);
+      if (!deleted) throw new AppError(404, 'Attempt not found');
+
+      res.json({
+        ok: true,
+        deletedAttemptId: deleted.deletedAttemptId,
+        studentId: deleted.studentId,
+        studentStatus: deleted.studentStatus,
+      });
+    } catch (err) {
+      next(err);
+    }
+  },
+);
 
 reportsRouter.get('/export', async (req: AuthedRequest, res, next) => {
   try {

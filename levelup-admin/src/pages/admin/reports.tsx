@@ -32,6 +32,10 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { ConfirmDialog } from '@/components/confirm-dialog';
 import {
+  DeleteAttemptDialog,
+  type DeleteAttemptTarget,
+} from '@/components/delete-attempt-dialog';
+import {
   AlertDialog,
   AlertDialogAction,
   AlertDialogCancel,
@@ -143,7 +147,9 @@ export function ReportsPage() {
   const [exporting, setExporting] = useState(false);
   const [pruneOpen, setPruneOpen] = useState(false);
   const [prunePassword, setPrunePassword] = useState('');
+  const [deleteTarget, setDeleteTarget] = useState<DeleteAttemptTarget | null>(null);
   const canPrune = user?.role === 'admin' && !import.meta.env.PROD;
+  const canDeleteAttempt = user?.role === 'admin';
 
   useEffect(() => {
     setPage(1);
@@ -664,6 +670,24 @@ export function ReportsPage() {
                       <Badge tone={a.result ? resultTone(a.result) : progressStatusTone(a.status)}>
                         {a.result ? resultLabel(a.result) : progressStatusLabel(a.status)}
                       </Badge>
+                      {canDeleteAttempt ? (
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="destructive"
+                          onClick={() =>
+                            setDeleteTarget({
+                              attemptId: a.id,
+                              studentName: detail.data.student.name,
+                              subjectName: a.subject.name,
+                              assessmentName: a.assessment.name,
+                            })
+                          }
+                        >
+                          <Trash2 className="h-4 w-4" />
+                          Delete
+                        </Button>
+                      ) : null}
                     </div>
                   </div>
                   {a.responses.length ? (
@@ -753,6 +777,20 @@ export function ReportsPage() {
           ) : null}
         </CardContent>
       </Card>
+
+      <DeleteAttemptDialog
+        target={deleteTarget}
+        onOpenChange={(open) => {
+          if (!open) setDeleteTarget(null);
+        }}
+        onDeleted={() => {
+          void qc.invalidateQueries({ queryKey: ['report-student', selectedStudentId] });
+          void qc.invalidateQueries({ queryKey: ['report-list'] });
+          void qc.invalidateQueries({ queryKey: ['review-queue'] });
+          void qc.invalidateQueries({ queryKey: ['dashboard'] });
+          void qc.invalidateQueries({ queryKey: ['assessment-attempts'] });
+        }}
+      />
     </div>
   );
 }

@@ -550,6 +550,77 @@ export async function getStudentReport(schoolId: string, studentId: string) {
   return { student, attempts: enriched, assessmentSummaries };
 }
 
+export async function listAssessmentAttempts(
+  schoolId: string,
+  opts: { assessmentId: string; subjectId?: string; q?: string },
+) {
+  const assessment = await prisma.assessment.findFirst({
+    where: { id: opts.assessmentId, schoolId },
+    include: {
+      subjects: {
+        include: { subject: { select: { id: true, name: true } } },
+        orderBy: { sortOrder: 'asc' },
+      },
+    },
+  });
+  if (!assessment) throw new AppError(404, 'Assessment not found');
+
+  const q = opts.q?.trim();
+  const attempts = await prisma.subjectAttempt.findMany({
+    where: {
+      schoolId,
+      assessmentId: opts.assessmentId,
+      ...(opts.subjectId ? { subjectId: opts.subjectId } : {}),
+      ...(q
+        ? {
+            student: {
+              OR: [
+                { name: { contains: q, mode: 'insensitive' } },
+                { registrationId: { contains: q, mode: 'insensitive' } },
+              ],
+            },
+          }
+        : {}),
+    },
+    include: {
+      student: { select: { id: true, name: true, registrationId: true } },
+      subject: { select: { id: true, name: true } },
+    },
+  });
+
+  const subjectOrder = new Map(assessment.subjects.map((s, i) => [s.subjectId, i]));
+  attempts.sort((a, b) => {
+    const ao = subjectOrder.get(a.subjectId) ?? 999;
+    const bo = subjectOrder.get(b.subjectId) ?? 999;
+    if (ao !== bo) return ao - bo;
+    return a.student.name.localeCompare(b.student.name);
+  });
+
+  return {
+    assessment: {
+      id: assessment.id,
+      name: assessment.name,
+      status: assessment.status,
+      subjects: assessment.subjects.map((s) => ({
+        id: s.subject.id,
+        name: s.subject.name,
+        sortOrder: s.sortOrder,
+      })),
+    },
+    attempts: attempts.map((a) => ({
+      id: a.id,
+      status: a.status,
+      autoSubmitted: a.autoSubmitted,
+      score: a.score,
+      maxScore: a.maxScore,
+      startedAt: a.startedAt,
+      submittedAt: a.submittedAt,
+      student: a.student,
+      subject: a.subject,
+    })),
+  };
+}
+
 export function roundScore(n: number | null | undefined): number | null {
   if (n == null) return null;
   return Math.round(n);

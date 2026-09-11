@@ -27,6 +27,9 @@ const AssessmentsPage = lazy(() =>
 const AssessmentDetailPage = lazy(() =>
   import('@/pages/admin/assessment-detail').then((m) => ({ default: m.AssessmentDetailPage })),
 );
+const AssessmentResponsesPage = lazy(() =>
+  import('@/pages/admin/assessment-responses').then((m) => ({ default: m.AssessmentResponsesPage })),
+);
 const ReportsPage = lazy(() =>
   import('@/pages/admin/reports').then((m) => ({ default: m.ReportsPage })),
 );
@@ -62,6 +65,10 @@ export default function App() {
                   <Route path="questions" element={<Navigate to="/admin/assessments" replace />} />
                   <Route path="assessments" element={<AssessmentsPage />} />
                   <Route path="assessments/:assessmentId" element={<AssessmentDetailPage />} />
+                  <Route
+                    path="assessments/:assessmentId/responses"
+                    element={<AssessmentResponsesPage />}
+                  />
                   <Route
                     path="assessments/:assessmentId/rounds/:subjectId/questions"
                     element={<QuestionsPage />}
