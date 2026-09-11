@@ -133,4 +133,40 @@ export async function finalizeAttempt(attemptId: string, autoSubmitted: boolean)
   }
 }
 
+/**
+ * Admin re-attempt: delete a subject attempt (any status) and cascade answers.
+ * Resets student status so they are not left as completed.
+ */
+export async function deleteSubjectAttemptForReattempt(schoolId: string, attemptId: string) {
+  const attempt = await prisma.subjectAttempt.findFirst({
+    where: { id: attemptId, schoolId },
+    include: {
+      student: { select: { id: true, name: true } },
+      subject: { select: { id: true, name: true } },
+      assessment: { select: { id: true, name: true } },
+    },
+  });
+  if (!attempt) return null;
+
+  const result = await prisma.$transaction(async (tx) => {
+    await tx.subjectAttempt.delete({ where: { id: attempt.id } });
+    const remaining = await tx.subjectAttempt.count({ where: { studentId: attempt.studentId } });
+    const studentStatus = remaining === 0 ? ('not_started' as const) : ('in_progress' as const);
+    await tx.student.update({
+      where: { id: attempt.studentId },
+      data: { status: studentStatus, lastActivityAt: new Date() },
+    });
+    return { studentStatus };
+  });
+
+  return {
+    deletedAttemptId: attempt.id,
+    studentId: attempt.studentId,
+    studentStatus: result.studentStatus,
+    studentName: attempt.student.name,
+    subjectName: attempt.subject.name,
+    assessmentName: attempt.assessment.name,
+  };
+}
+
 export { shuffle };

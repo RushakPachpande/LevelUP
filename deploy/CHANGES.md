@@ -1,3 +1,19 @@
+## 2026-09-11 — Admin delete subject attempt (re-attempt)
+
+**Apps affected:** api, levelup-admin
+
+### Steps
+1. Pull latest code on VPS: `git pull`
+2. In `api/`: `npm ci` (if deps changed) then restart API: `pm2 restart api` (or `systemctl restart pgdm-api`)
+3. In `levelup-admin/`: `npm ci && npm run build` → re-serve admin build
+
+### Notes
+- No Prisma migration.
+- New endpoints: `GET /api/reports/assessment-attempts`, `DELETE /api/reports/attempts/:attemptId` (admin + password).
+- Admin UI: Assessment detail → Responses; Reports student detail → Delete per subject attempt.
+
+---
+
 ## 2026-09-01 — Admin & assessment improvements (scoped questions, quiz navigation, password deletes)
 
 **Apps affected:** api, levelup-admin, levelup-client
