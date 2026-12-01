@@ -13,6 +13,7 @@
     "prisma:migrate": "prisma migrate dev",
     "prisma:deploy": "prisma migrate deploy",
     "prisma:seed": "tsx prisma/seed.ts",
+    "prisma:seed:with-attempts": "tsx prisma/seed-with-attempts.ts",
     "prisma:seed:dev": "tsx prisma/seed-dev.ts",
     "prisma:seed:production": "tsx prisma/seed-production.ts",
     "db:reset": "prisma migrate reset --force"

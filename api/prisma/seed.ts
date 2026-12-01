@@ -1,3 +1,4 @@
+
 import 'dotenv/config';
 import bcrypt from 'bcryptjs';
 import { PrismaClient, QuestionType } from '@prisma/client';
@@ -20,15 +21,23 @@ function pick<T>(arr: T[]): T {
 
 function shuffle<T>(arr: T[]): T[] {
   const a = [...arr];
+
   for (let i = a.length - 1; i > 0; i--) {
     const j = Math.floor(Math.random() * (i + 1));
     [a[i], a[j]] = [a[j], a[i]];
   }
+
   return a;
 }
 
-/** Build a varied bank of `count` questions, covering all subjects when possible. */
-function buildRandomQuestions(count: number, subjectCount: number, gradeLevel: number): SampleQuestion[] {
+/**
+ * Build a varied bank of questions, covering all subjects when possible.
+ */
+function buildRandomQuestions(
+  count: number,
+  subjectCount: number,
+  gradeLevel: number,
+): SampleQuestion[] {
   const types: QuestionType[] = [
     'single_mcq',
     'multiple_mcq',
@@ -39,6 +48,7 @@ function buildRandomQuestions(count: number, subjectCount: number, gradeLevel: n
     'image_mcq',
     'image_selection',
   ];
+
   const questions: SampleQuestion[] = [];
 
   for (let n = 1; n <= count; n++) {
@@ -49,6 +59,7 @@ function buildRandomQuestions(count: number, subjectCount: number, gradeLevel: n
     switch (type) {
       case 'single_mcq': {
         const options = shuffle(['Alpha', 'Beta', 'Gamma', 'Delta']);
+
         questions.push({
           subjectIdx,
           type,
@@ -56,11 +67,14 @@ function buildRandomQuestions(count: number, subjectCount: number, gradeLevel: n
           options,
           answer: options[0],
         });
+
         break;
       }
+
       case 'multiple_mcq': {
         const options = ['Red', 'Blue', 'Green', 'Yellow'];
         const answer = shuffle(options).slice(0, 2).sort();
+
         questions.push({
           subjectIdx,
           type,
@@ -68,10 +82,13 @@ function buildRandomQuestions(count: number, subjectCount: number, gradeLevel: n
           options,
           answer,
         });
+
         break;
       }
+
       case 'true_false': {
         const answer = pick(['True', 'False']);
+
         questions.push({
           subjectIdx,
           type,
@@ -79,19 +96,24 @@ function buildRandomQuestions(count: number, subjectCount: number, gradeLevel: n
           options: ['True', 'False'],
           answer,
         });
+
         break;
       }
+
       case 'numerical': {
         const a = 10 + (n % 20);
         const b = 3 + (gradeLevel % 5);
+
         questions.push({
           subjectIdx,
           type,
           text: `${label}: What is ${a} + ${b}?`,
           answer: a + b,
         });
+
         break;
       }
+
       case 'short_text': {
         questions.push({
           subjectIdx,
@@ -99,8 +121,10 @@ function buildRandomQuestions(count: number, subjectCount: number, gradeLevel: n
           text: `${label}: Write a short answer for this Grade ${gradeLevel} prompt.`,
           answer: `answer-${gradeLevel}-${n}`,
         });
+
         break;
       }
+
       case 'long_text': {
         questions.push({
           subjectIdx,
@@ -108,10 +132,13 @@ function buildRandomQuestions(count: number, subjectCount: number, gradeLevel: n
           text: `${label}: Explain your reasoning in a few sentences.`,
           answer: `Sample long answer for grade ${gradeLevel} question ${n}.`,
         });
+
         break;
       }
+
       case 'image_mcq': {
         const options = shuffle(['Cell', 'Atom', 'Planet', 'Circuit']);
+
         questions.push({
           subjectIdx,
           type,
@@ -120,8 +147,10 @@ function buildRandomQuestions(count: number, subjectCount: number, gradeLevel: n
           options,
           answer: options[0],
         });
+
         break;
       }
+
       case 'image_selection': {
         const images = [
           { id: 'a', label: 'Option A', url: null },
@@ -129,6 +158,7 @@ function buildRandomQuestions(count: number, subjectCount: number, gradeLevel: n
           { id: 'c', label: 'Option C', url: null },
           { id: 'd', label: 'Option D', url: null },
         ];
+
         questions.push({
           subjectIdx,
           type,
@@ -136,8 +166,10 @@ function buildRandomQuestions(count: number, subjectCount: number, gradeLevel: n
           images,
           answer: shuffle(images.map((img) => img.id)).slice(0, 2).sort(),
         });
+
         break;
       }
+
       default:
         break;
     }
@@ -146,25 +178,72 @@ function buildRandomQuestions(count: number, subjectCount: number, gradeLevel: n
   return questions;
 }
 
+/**
+ * Clear existing database records in foreign-key-safe order.
+ *
+ * This seed is destructive and removes all existing school data.
+ */
+async function clearDatabase() {
+  await prisma.$transaction(async (tx) => {
+    // Attempt responses must be deleted before their attempts/questions.
+    await tx.attemptResponse.deleteMany();
+
+    // Delete student assessment attempts.
+    await tx.subjectAttempt.deleteMany();
+
+    // Delete assessment-subject relationships.
+    await tx.assessmentSubject.deleteMany();
+
+    // Delete questions before passages and assessments.
+    await tx.question.deleteMany();
+
+    // Passages reference subjects, grades and assessments.
+    await tx.passage.deleteMany();
+
+    // Delete assessments after their dependent records.
+    await tx.assessment.deleteMany();
+
+    // Delete notifications and audit logs.
+    await tx.notification.deleteMany();
+    await tx.auditLog.deleteMany();
+
+    // Delete authentication records.
+    await tx.authSession.deleteMany();
+    await tx.trustedDevice.deleteMany();
+
+    // Delete students and users.
+    await tx.student.deleteMany();
+    await tx.user.deleteMany();
+
+    // Delete subjects and grades.
+    await tx.subject.deleteMany();
+    await tx.grade.deleteMany();
+
+    // Delete schools last.
+    await tx.school.deleteMany();
+  });
+
+  console.log('Existing database records cleared.');
+}
+
 async function main() {
-  await prisma.attemptResponse.deleteMany();
-  await prisma.subjectAttempt.deleteMany();
-  await prisma.assessmentSubject.deleteMany();
-  await prisma.assessment.deleteMany();
-  await prisma.question.deleteMany();
-  await prisma.notification.deleteMany();
-  await prisma.auditLog.deleteMany();
-  await prisma.authSession.deleteMany();
-  await prisma.trustedDevice.deleteMany();
-  await prisma.student.deleteMany();
-  await prisma.user.deleteMany();
-  await prisma.subject.deleteMany();
-  await prisma.grade.deleteMany();
-  await prisma.school.deleteMany();
+  // Clear existing data before creating demo records.
+  await clearDatabase();
+
+  // --------------------------------------------------
+  // SCHOOL
+  // --------------------------------------------------
 
   const school = await prisma.school.create({
-    data: { name: 'Demo School', code: 'DEMO' },
+    data: {
+      name: 'Demo School',
+      code: 'DEMO',
+    },
   });
+
+  // --------------------------------------------------
+  // GRADES
+  // --------------------------------------------------
 
   const grades = await Promise.all(
     [5, 6, 7, 8].map((level, i) =>
@@ -179,21 +258,34 @@ async function main() {
     ),
   );
 
+  // --------------------------------------------------
+  // SUBJECTS
+  // --------------------------------------------------
+
   const subjectDefs = [
     { code: 'english', name: 'English', sortOrder: 1 },
     { code: 'mathematics', name: 'Mathematics', sortOrder: 2 },
     { code: 'science', name: 'Science', sortOrder: 3 },
     { code: 'social_science', name: 'Social Science', sortOrder: 4 },
   ];
+
   const subjects = await Promise.all(
     subjectDefs.map((s) =>
       prisma.subject.create({
-        data: { schoolId: school.id, ...s },
+        data: {
+          schoolId: school.id,
+          ...s,
+        },
       }),
     ),
   );
 
+  // --------------------------------------------------
+  // ADMIN AND MASTER USERS
+  // --------------------------------------------------
+
   const passwordHash = await bcrypt.hash('Admin@123', 10);
+
   await prisma.user.create({
     data: {
       email: 'admin@levelup.local',
@@ -203,6 +295,7 @@ async function main() {
       schoolId: school.id,
     },
   });
+
   await prisma.user.create({
     data: {
       email: 'master@levelup.local',
@@ -213,6 +306,10 @@ async function main() {
     },
   });
 
+  // --------------------------------------------------
+  // STUDENTS
+  // --------------------------------------------------
+
   const studentNamesByGrade: Record<number, string[]> = {
     5: ['Asha Verma', 'Rohan Patel', 'Meera Singh'],
     6: ['Kabir Nair', 'Diya Sharma', 'Arjun Rao'],
@@ -220,30 +317,35 @@ async function main() {
     8: ['Neha Joshi', 'Kabir Khan', 'Sara Ali'],
   };
 
-  const demoSchoolNames = ['Greenwood Public School', 'Riverside Academy'];
+  const demoSchoolNames = [
+    'Greenwood Public School',
+    'Riverside Academy',
+  ];
 
-  const students = (
-    await Promise.all(
-      grades.flatMap((grade) =>
-        (studentNamesByGrade[grade.level] ?? []).map((name, i) => {
-          const registrationId = `REG${grade.level}00${i + 1}`;
-          return prisma.student.create({
-            data: {
-              schoolId: school.id,
-              gradeId: grade.id,
-              registrationId,
-              name,
-              email: `${registrationId.toLowerCase()}@demo.school`,
-              phone: '9000000000',
-              schoolName: demoSchoolNames[i % demoSchoolNames.length],
-            },
-          });
-        }),
-      ),
-    )
+  const students = await Promise.all(
+    grades.flatMap((grade) =>
+      (studentNamesByGrade[grade.level] ?? []).map((name, i) => {
+        const registrationId = `REG${grade.level}00${i + 1}`;
+
+        return prisma.student.create({
+          data: {
+            schoolId: school.id,
+            gradeId: grade.id,
+            registrationId,
+            name,
+            email: `${registrationId.toLowerCase()}@demo.school`,
+            phone: '9000000000',
+            schoolName: demoSchoolNames[i % demoSchoolNames.length],
+          },
+        });
+      }),
+    ),
   );
 
-  // Curated starter bank (Grade 5) plus random banks for every grade.
+  // --------------------------------------------------
+  // CURATED GRADE 5 QUESTION BANK
+  // --------------------------------------------------
+
   const curatedBank: SampleQuestion[] = [
     {
       subjectIdx: 0,
@@ -328,8 +430,13 @@ async function main() {
     },
   ];
 
+  // --------------------------------------------------
+  // ASSESSMENT CONFIGURATION
+  // --------------------------------------------------
+
   const QUESTIONS_PER_GRADE = 20;
-  // 5 per subject × 4 subjects = 20 questions drawn randomly at attempt time
+
+  // 5 questions per subject × 4 subjects = 20 questions per attempt.
   const QUESTIONS_PER_SUBJECT = 5;
 
   const assessmentTemplates = [
@@ -359,15 +466,35 @@ async function main() {
     },
   ];
 
+  // --------------------------------------------------
+  // CREATE QUESTIONS AND ASSESSMENTS
+  // --------------------------------------------------
+
   const createdAssessments: string[] = [];
   let totalQuestions = 0;
 
   for (const grade of grades) {
+    console.log(`Creating questions for Grade ${grade.level}...`);
+
+    // Grade 5 gets curated questions plus random questions.
+    // Other grades get random questions.
     const bank =
       grade.level === 5
-        ? [...curatedBank, ...buildRandomQuestions(QUESTIONS_PER_GRADE, subjects.length, grade.level)]
-        : buildRandomQuestions(QUESTIONS_PER_GRADE, subjects.length, grade.level);
+        ? [
+            ...curatedBank,
+            ...buildRandomQuestions(
+              QUESTIONS_PER_GRADE,
+              subjects.length,
+              grade.level,
+            ),
+          ]
+        : buildRandomQuestions(
+            QUESTIONS_PER_GRADE,
+            subjects.length,
+            grade.level,
+          );
 
+    // Create question bank.
     for (const item of bank) {
       await prisma.question.create({
         data: {
@@ -379,15 +506,23 @@ async function main() {
             text: item.text,
             ...(item.options ? { options: item.options } : {}),
             ...(item.images ? { images: item.images } : {}),
-            ...(item.type === 'image_mcq' ? { imageUrl: item.imageUrl ?? null } : {}),
+            ...(item.type === 'image_mcq'
+              ? { imageUrl: item.imageUrl ?? null }
+              : {}),
           },
           correctAnswer: item.answer as object,
           status: 'active',
         },
       });
+
       totalQuestions += 1;
     }
 
+    console.log(
+      `Created ${bank.length} questions for Grade ${grade.level}.`,
+    );
+
+    // Create assessment templates for each grade.
     for (const template of assessmentTemplates) {
       const assessment = await prisma.assessment.create({
         data: {
@@ -412,26 +547,38 @@ async function main() {
           },
         },
       });
+
       createdAssessments.push(assessment.name);
     }
   }
 
-  console.log('Seed complete');
+  // --------------------------------------------------
+  // FINAL SUMMARY
+  // --------------------------------------------------
+
+  console.log('\n====================================');
+  console.log('           SEED COMPLETE');
+  console.log('====================================\n');
+
   console.log({
     school: school.code,
     admin: 'admin@levelup.local / Admin@123',
     master: 'master@levelup.local / Admin@123',
     students: students.map((s) => s.registrationId),
+    totalStudents: students.length,
+    grades: grades.map((g) => g.label),
+    subjects: subjects.map((s) => s.name),
     questions: totalQuestions,
     assessments: createdAssessments,
+    totalAssessments: createdAssessments.length,
     note: `${QUESTIONS_PER_SUBJECT} questions/subject × ${subjects.length} subjects = ${QUESTIONS_PER_SUBJECT * subjects.length} questions per attempt (random from bank)`,
   });
 }
 
 main()
   .catch((e) => {
-    console.error(e);
-    process.exit(1);
+    console.error('Seed failed:', e);
+    process.exitCode = 1;
   })
   .finally(async () => {
     await prisma.$disconnect();
